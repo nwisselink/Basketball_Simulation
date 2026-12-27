@@ -2,3 +2,4 @@ scipy
 pandas
 openpyxl
 numpy
+streamlit>=1.40
