@@ -14,6 +14,7 @@ RATING_KEYS = ["shooting", "finishing", "ball_handling", "passing", "perimeter_d
 
 MINI_CONFERENCES = ["acc", "big_ten", "big_12", "sec", "big_east", "wcc", "mwc", "aac"]
 MINI_SEASON = "2030-31"
+REAL_DATA = dl.CBB_DIR  # before any test points it somewhere else
 
 
 # ---------------------------
@@ -88,7 +89,7 @@ def generator():
 
 def _build_data_dir(root):
     """Copy static CBB data into root and add a small 72-team season."""
-    real = dl.CBB_DIR
+    real = REAL_DATA
     for sub in ("teams", "conferences", "rules", "postseason", "schema"):
         shutil.copytree(real / sub, root / sub)
     shutil.copy(real / "names.json", root / "names.json")
