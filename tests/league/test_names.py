@@ -119,11 +119,13 @@ def test_dashboard_shows_only_the_chosen_names(isolated_data):
     at = AppTest.from_file(path, default_timeout=120).run()
     assert not at.exception
     pick = next(b for b in at.selectbox if b.label == "Team names")
-    assert pick.options == ["Fictional teams", "Real teams"] and pick.value == "default"
+    assert pick.options == ["Fictional teams"] and pick.value == "default"  # the real ones aren't offered
     program = lambda: next(b for b in at.selectbox if b.label == "Program").options  # noqa: E731
     assert any(o.startswith("Durham Blue Fiends") for o in program())
-    pick.set_value("real").run()
-    assert any(o.startswith("Duke Blue Devils") for o in program())
+    mine = league_names.save_upload(as_file(teams={"duke": {"name": "Dookies"}}))
+    at.run()
+    next(b for b in at.selectbox if b.label == "Team names").set_value(mine).run()
+    assert any(o.startswith("Dookies Blue Fiends") for o in program())
 
     c = start(nil="auto")
     c.sim_rest_of_season()
@@ -151,6 +153,6 @@ def test_dashboard_shows_only_the_chosen_names(isolated_data):
         found += [(page, "tab", x.label) for x in at.tabs if "NCAA" in x.label]
     assert not found, found[:20]
     at.sidebar.radio[0].set_value("Settings").run()
-    next(b for b in at.selectbox if b.label == "Team names").set_value("real").run()
+    next(b for b in at.selectbox if b.label == "Team names").set_value(mine).run()
     next(b for b in at.button if b.label == "Use these names").click().run()
-    assert not at.exception and at.session_state["career"].league_name == "NCAA"
+    assert not at.exception and at.session_state["career"].team_name("duke") == "Dookies"

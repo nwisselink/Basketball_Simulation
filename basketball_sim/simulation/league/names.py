@@ -1,7 +1,8 @@
 """What the schools, the conferences and the league are called, and team colors.
 
 Names come from one swappable file, data/cbb/league_names/<key>.json. "default" is made up,
-"real" has the real ones, and uploads are saved next to them. Teams and conferences keep the
+uploads are saved next to it. "real" has the real ones: careers from before
+names could be changed use it, but it isn't offered as a choice. Teams and conferences keep the
 same ids whatever they are called, and ratings, prestige, rosters and schedules are stored under
 the ids, so changing names never changes how good anybody is.
 
@@ -23,14 +24,16 @@ def folder():
 
 
 def packs():
-    """{key: title} of every names file, the default first and the real names second."""
+    """{key: title} of the names to choose from, the default first. The real ones aren't offered."""
     found = {}
     for path in sorted(folder().glob("*.json")):
+        if path.stem == REAL:
+            continue
         try:
             found[path.stem] = str(dl._read(path).get("title") or path.stem)
         except (ValueError, AttributeError):
             continue  # not a names file
-    return {k: found[k] for k in sorted(found, key=lambda k: (k != DEFAULT, k != REAL, found[k]))}
+    return {k: found[k] for k in sorted(found, key=lambda k: (k != DEFAULT, found[k]))}
 
 
 def base():

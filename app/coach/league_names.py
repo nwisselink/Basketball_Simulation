@@ -12,7 +12,7 @@ CURRENT = "_current"
 def names_picker(key, current=None):
     """Choose a set of names. current: what a career uses now. Returns the names, None if there is a
     problem with the file."""
-    packs = league_names.packs() or {league_names.REAL: "Real teams"}
+    packs = league_names.packs() or {league_names.DEFAULT: "Default names"}
     if current:
         packs = {CURRENT: f"Now: {current['title']}", **packs}
     uploaded = st.session_state.pop(f"names_uploaded_{key}", None)

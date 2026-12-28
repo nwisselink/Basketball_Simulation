@@ -4,7 +4,7 @@
     python scripts/run_season.py --seed 7              # reproducible
     python scripts/run_season.py --regenerate-rosters  # new players for all teams in the first season
     python scripts/run_season.py --seasons 5           # 2025-26 through 2029-30 with recruiting in between
-    python scripts/run_season.py --names real          # real school names instead of the made-up ones
+    python scripts/run_season.py --names my_teams      # names you uploaded: data/cbb/league_names/my_teams.json
     python scripts/run_season.py --start 2027-28 --seasons 3   # continue from a saved season
 
 Each season writes to data/cbb/seasons/<season>/: rosters/, schedule.json, results/.
