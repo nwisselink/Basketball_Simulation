@@ -1,4 +1,6 @@
 """NIL, later recruiting classes, and choosing how much of it to manage."""
+from pathlib import Path
+
 import pytest
 
 from basketball_sim.simulation.career import PRESETS, Career
@@ -35,7 +37,7 @@ def test_presets_and_switching(isolated_data):
     c.play_until_next_game()
     c.set_options(**PRESETS["Standard"])
     assert c.preset == "Standard" and c.retention
-    for bad in ({"nil": "lots"}, {"future_classes": 3}, {"engine": "turbo"}):
+    for bad in ({"nil": "lots"}, {"future_classes": 3}, {"engine": "turbo"}, {"development": "magic"}):
         with pytest.raises(ValueError):
             c.set_options(**bad)
     loaded = Career.load(c.save_path)
@@ -63,12 +65,13 @@ def test_saves_from_before_these_features(isolated_data):
     del c.nil_mode, c.nil, c.future_classes, c.future, c.retention, c.nil_offers
     del c.season.awards, c.season.final_four_lines
     for k in ("fc", "years_out", "class_year", "siblings", "nil", "nil_auto", "nil_budget", "nil_offers",
-              "nil_deals", "scouting_error"):
+              "nil_deals"):
         del c.recruits.__dict__[k]
     del c.settings["nil"], c.settings["recruiting"]["in_season"]["future"]
     c.save()
     old = Career.load(c.save_path)
-    assert old.options == {"auto_recruiting": False, "nil": "off", "future_classes": 0, "engine": "simple"}
+    assert old.options == {"auto_recruiting": False, "nil": "off", "future_classes": 0, "engine": "simple",
+                           "development": "simple"}
     old.play_until_next_game()
     old.set_options(**PRESETS["Advanced"])
     next_season(old)
@@ -157,7 +160,7 @@ def test_hours_are_shared_between_classes(isolated_data):
 def test_a_class_grows_up(isolated_data):
     c = start(isolated_data, future_classes=2)
     juniors = c.recruiting_class(1)
-    target = juniors.pool[0]["id"]
+    target = next(r["id"] for r in juniors.pool if juniors.considers_user(r["id"]))
     ovr = {r["id"]: sum(r["ratings"].values()) / 10 for r in juniors.pool}
     juniors.set_plan({target: 10})
     juniors.decision_week[target] = None
@@ -191,7 +194,7 @@ def test_hard_work_earns_verbals_that_can_be_dropped(isolated_data):
     if not rec.spots:
         pytest.skip("no scholarships in that class")
     rec.fc = {**rec.fc, "push_weekly_chance": 1.0}
-    pid = rec.tracked[-1]["id"]
+    pid = [r["id"] for r in rec.tracked if rec.considers_user(r["id"])][-1]
     rec.decision_week[pid] = None
     rec.rivals[pid] = {}
     rec.user_base[pid] = 50.0
@@ -212,3 +215,142 @@ def test_three_seasons_on_every_setting(isolated_data):
         next_season(c)
         everyone = [p["id"] for r in c.season.rosters.values() for p in r["players"]]
         assert len(everyone) == len(set(everyone)) == size * len(c.season.rosters)
+
+
+# ---------------------------
+# Position minimums and NIL offers one at a time
+# ---------------------------
+
+def test_every_team_reaches_the_position_minimums(isolated_data):
+    c = start(isolated_data, auto_recruiting=True, nil="auto", future_classes=1)
+    minimums = c.settings["recruiting"]["position_minimums"]
+    for season in range(3):
+        for t, roster in c.season.rosters.items():
+            positions = [p["position"] for p in roster["players"]]
+            assert all(positions.count(p) >= minimums[p] for p in ("PG", "SG", "SF", "PF", "C")), (season, t)
+        if season < 2:
+            next_season(c)
+
+
+def test_saves_without_position_counts(isolated_data):
+    c = start(isolated_data, auto_recruiting=True)
+    c.play_until_next_game()
+    want = {t: dict(s["needs"]["positions"]) for t, s in c.recruits.schools.items()}
+    for s in c.recruits.schools.values():
+        del s["needs"]["positions"], s["needs"]["missing"]
+    for k in ("position_minimums", "position_mix", "assistant_need"):
+        del c.settings["recruiting"][k]
+    c.save()
+    old = Career.load(c.save_path)
+    assert {t: s["needs"]["positions"] for t, s in old.recruits.schools.items()} == want
+    next_season(old)
+
+
+def test_set_one_nil_offer(isolated_data):
+    c = start(isolated_data, nil="auto")
+    pid = c.season_recruit_rows(limit=1)[0]["id"]
+    c.set_recruiting_plan({pid: 10})
+    c.set_nil_offer(pid, 45)  # the staff works around it
+    c.play_until_next_game()
+    if pid not in c.recruits.commits:
+        assert c.recruits.nil_offers[pid] == 45
+        c.set_nil_offer(pid, 0)
+        assert pid not in c.recruits.nil_fixed
+    c = start(isolated_data, seed=6, nil="auto", overwrite=True)
+    pid = c.season_recruit_rows(limit=1)[0]["id"]
+    c.set_recruiting_plan({pid: 10})
+    c.set_options(nil="manual")
+    c.set_nil_offer(pid, 55)
+    assert c.recruits.nil_offers == {pid: 55} and c.recruits.plan == {pid: 10}
+    with pytest.raises(ValueError):
+        c.set_nil_offer(c.season_recruit_rows(limit=2)[1]["id"], 50)
+
+
+def test_nil_offers_on_the_recruiting_page(isolated_data):
+    from streamlit.testing.v1 import AppTest
+    c = start(isolated_data, nil="auto")
+    ids = [r["id"] for r in c.season_recruit_rows(limit=2)]
+    c.set_recruiting_plan({ids[0]: 10, ids[1]: 10})
+    at = AppTest.from_file(str(Path(__file__).resolve().parents[2] / "app" / "dashboard.py"), default_timeout=120)
+    at.session_state["career"] = c
+    at.run()
+    at.sidebar.radio[0].set_value("Recruiting").run()
+
+    def use(kind, label):
+        return next(x for x in getattr(at, kind) if x.label == label)
+
+    use("number_input", "Offer ($K)").set_value(25.0).run()  # while the staff handles the rest
+    use("button", "Set offer").click().run()
+    assert not at.exception and 25.0 in at.session_state["career"].recruits.nil_offers.values()
+    use("button", "Let the assistants scout").click().run()
+    assert not at.exception and at.session_state["career"].scouts.known
+    use("toggle", "Make the NIL offers myself").set_value(True).run()
+    assert not at.exception and at.session_state["career"].nil_mode == "manual"
+    use("selectbox", "Recruit").set_value(ids[1]).run()
+    assert use("selectbox", "Recruit").value == ids[1]
+    use("number_input", "Offer ($K)").set_value(35.0).run()
+    use("button", "Set offer").click().run()
+    assert not at.exception and at.session_state["career"].recruits.nil_offers[ids[1]] == 35.0
+    assert use("selectbox", "Recruit").value == ids[1]
+    c = at.session_state["career"]
+    c.sim_rest_of_season()
+    c.begin_offseason()
+    if c.open_spots:
+        c.set_offers(c.auto_offers())
+        at.sidebar.radio[0].set_value("Home").run()
+        at.sidebar.radio[0].set_value("Recruiting").run()
+        assert not at.exception
+        use("number_input", "Offer ($K)").set_value(15.0).run()
+        use("button", "Set offer").click().run()
+        assert not at.exception and 15.0 in at.session_state["career"].nil_offers.values()
+
+
+def test_nil_offer_while_the_assistants_recruit(isolated_data):
+    c = start(isolated_data, auto_recruiting=True, nil="auto")
+    c.set_auto_recruiting(True)  # plan the first week now
+    pid = next(iter(c.recruits.plan))
+    c.set_nil_offer(pid, 95)
+    assert c.recruits.nil_offers[pid] == 95 and c.nil_summary()["left"] >= -0.5
+    with pytest.raises(ValueError):
+        c.set_nil_offer(pid, c.nil_budget + 10)
+    c.play_until_next_game()
+    if pid in c.recruits.commits:
+        assert c.recruits.nil_deals.get(pid, 95) == 95
+    else:
+        assert pid in c.recruits.plan and c.recruits.nil_offers[pid] == 95
+    c.sim_rest_of_season()
+    c.begin_offseason()
+    if c.offers:
+        pid = sorted(c.offers)[0]
+        c.set_nil_offer(pid, 20)
+        assert c.nil_offers[pid] == 20 and pid in c.offers
+        c._staff_offers()
+        assert c.nil_offers[pid] == 20 and pid in c.offers
+    c.finish_offseason()
+
+
+def test_saves_from_before_lists_and_scouts(isolated_data):
+    c = start(isolated_data, auto_recruiting=True)
+    c.play_until_next_game()
+    c.set_auto_recruiting(True)  # plan this week now
+    pid = next(iter(c.recruits.plan))
+    rec = c.recruits
+    del rec.lists, rec.scouts, rec.nil_fixed, rec.typical_gap, c.scouts, c.nil_fixed
+    for s in rec.schools.values():
+        del s["id"]
+    del c.settings["recruiting"]["interest"], rec.ic["scouting"], rec.ic["user_reach"]
+    c.save()
+    old = Career.load(c.save_path)
+    assert old.recruits.considers_user(pid) and old.scouts.points > 0 and old.recruits.scouts is old.scouts
+    old.ask_scouts()
+    next_season(old)
+
+
+def test_offers_typed_into_the_table():
+    import pandas as pd
+
+    from app.recruiting.in_season import add_scouting, changed_offers
+    edited = pd.DataFrame({"id": ["a", "b", "c", "d"], "nil_offer": [50.0, 20.0, None, 0.0]})
+    assert changed_offers(edited, {"a": 40.0, "b": 20.0, "c": 5.0}) == {"a": 50.0, "c": 0.0}
+    board = add_scouting(pd.DataFrame({"id": ["a", "b"], "ovr": [None, 61.0], "potential": [None, None]}))
+    assert list(board["scout_ovr"]) == [False, True] and not board["scout_pot"].any()

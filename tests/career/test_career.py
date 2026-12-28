@@ -169,7 +169,7 @@ def test_dashboard_smoke(isolated_data, monkeypatch):
     assert not at.exception
     assert any("College Basketball Coach" in t.value for t in at.title)
 
-    at.selectbox[0].select(MINI_SEASON).run()
+    next(b for b in at.selectbox if b.label == "Starting season").select(MINI_SEASON).run()
     at.text_input[0].input("Smoke").run()
     next(b for b in at.button if b.label == "Start career").click().run()
     assert not at.exception
@@ -242,6 +242,13 @@ def test_dashboard_smoke(isolated_data, monkeypatch):
     press("Apply")
     c = at.session_state["career"]
     assert c.preset == "Advanced"
+    # Training: harder practice, saved with the table, and back to the staff's plan
+    at.sidebar.radio[0].set_value("Player Development").run()
+    next(r for r in at.radio if r.label == "Practice during the season").set_value("Hard").run()
+    press("Save training plan")
+    assert at.session_state["career"].training["intensity"] == "Hard"
+    press("Ask the staff")
+    assert at.session_state["career"].training is None
     # The advanced engine: a playbook, a live game with it, and its tab in the lab
     at.sidebar.radio[0].set_value("Roster & Strategy").run()
     next(s for s in at.selectbox if s.label == "Offense").set_value("Triangle").run()
@@ -301,7 +308,7 @@ def test_dashboard_smoke(isolated_data, monkeypatch):
     next(s for s in at.selectbox if s.label == "How far ahead you recruit").set_value(1).run()
     press("Apply")
     assert at.session_state["career"].options == {"auto_recruiting": False, "nil": "auto", "future_classes": 1,
-                                                    "engine": "mine"}
+                                                    "engine": "mine", "development": "manual"}
     at.sidebar.radio[0].set_value("Recruiting").run()
     next(b for b in at.button if "Ask the assistants" in b.label).click().run()
     plan = dict(at.session_state["career"].recruits.plan)

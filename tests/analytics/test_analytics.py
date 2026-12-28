@@ -81,6 +81,11 @@ def test_import_a_dynasty(career):
     b = lab.breakdown(d["seasons"])
     for side in ("us", "them"):
         assert sum(e["share"] for e in b[side]["ends"].values()) == pytest.approx(1)
+        # Every shot is in the chart, and all points are somewhere
+        assert all(b[side]["chances"][k]["count"] == z["attempts"] for k, z in b[side]["zones"].items())
+        assert all(z["points"] <= b[side]["chances"][k]["points"] < z["points"] + 0.3 for k, z in b[side]["zones"].items())
+        assert sum(x["count"] * x["points"] for x in b[side]["chances"].values()) == \
+            pytest.approx(b[side]["points"] * b[side]["possessions"])
     assert sum(r["share"] for r in lab.finishers(d["seasons"])) == pytest.approx(1)
     rows = lab.projections(d["seasons"][0], career.team_id)
     assert len(rows) == len(career.season.teams) - 1 and rows[0]["win"] >= rows[-1]["win"]
@@ -96,6 +101,20 @@ def test_bad_files_are_refused(career, tmp_path):
     with pytest.raises(ValueError):
         dynasty.load_folder(tmp_path)
     assert dynasty.find_careers(tmp_path / "nope") == []
+
+
+def test_a_rebounded_miss_still_counts_as_a_miss():
+    miss, make = ["three", 0, "a"], ["three", 3, "a"]
+    log = [[1, 0, 3, "three", "a", 0, 1, 20, [make]], [1, 0, 0, "three", "a", 0, 1, 20, [miss]],
+           [1, 0, 2, "rim", "b", 1, 1, 20, [miss, ["rim", 2, "b"]]],
+           [1, 0, 0, "turnover", "b", 1, 1, 20, [miss]],
+           [1, 0, 4, "three", "a", 0, 1, 20, [make]],                # and-one
+           [1, 0, 1, "free_throws", "b", 1, 1, 20, [miss]],
+           [1, 0, 1, "three", "a", 1, 1, 20, [miss]]]                # a free throw, a rebound, a miss
+    three = lab.breakdown([{"games": [{"possessions": log}]}])["us"]["chances"]
+    assert (three["three"]["count"], three["three"]["points"]) == (7, 1.0)
+    assert (three["free_throws"]["count"], three["free_throws"]["points"]) == (2, 1.0)
+    assert (three["rim"]["count"], three["turnover"]["count"]) == (1, 1)
 
 
 def fake_dynasty(edge, n_games=30, seed=1):

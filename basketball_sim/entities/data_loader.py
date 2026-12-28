@@ -32,6 +32,12 @@ def load_cbb_colors():
     return _read(path)["colors"] if path.exists() else {}
 
 
+def load_current_success():
+    """How good every program really was lately, or {} without the file. See league/success.py."""
+    path = CBB_DIR / "teams" / "current_success.json"
+    return _read(path) if path.exists() else {}
+
+
 def load_cbb_aliases():
     return _read(CBB_DIR / "teams" / "aliases.json")
 

@@ -57,7 +57,8 @@ class ViewsMixin:
                 "id": p["id"], "name": f"{p['first_name']} {p['last_name']}", "jersey": p.get("jersey"),
                 "position": p["position"], "class": p["class"], "ovr": round(mean_rating(p["ratings"]), 1),
                 "potential": p.get("potential"), "stars": rec.get("stars"),
-                "transfer_from": rec.get("transfer_from"),
+                "height_in": p["measurables"]["height_in"], "weight_lb": p["measurables"]["weight_lb"],
+                "transfer_from": self.team_name_or_id(rec.get("transfer_from")),
                 "minutes_target": live.minutes if live else 0.0,
                 "starter": bool(live and live in squad.active_lineup),
                 "honors": "; ".join(f"{h['award']} ({h['season']})" for h in p.get("honors", [])[::-1]),
@@ -188,13 +189,15 @@ class ViewsMixin:
 
     def live_stats(self, kind="players"):
         """This season's stats so far (any time, not just after the season):
-        kind = players (every D1 player) or teams. Same columns as the stats CSVs."""
+        kind = players (every D1 player) or teams. Same columns as the stats CSVs, plus height and weight."""
         if kind == "teams":
             if not self.season.srs:
                 self.season.compute_srs()
             return stats_export.team_season_rows(self.season, self.prestige)
         if kind == "players":
-            return stats_export.player_season_rows(self.season)
+            sizes = {p["id"]: p["measurables"] for r in self.season.rosters.values() for p in r["players"]}
+            return [{**r, "height_in": sizes[r["player_id"]]["height_in"], "weight_lb": sizes[r["player_id"]]["weight_lb"]}
+                    for r in stats_export.player_season_rows(self.season)]
         raise ValueError(f"Unknown stats kind {kind!r}")
 
     def leaders(self, stat="PTS", n=15, min_gp=None):
@@ -207,5 +210,30 @@ class ViewsMixin:
         return rows
 
     def stats_table(self, name):
-        """A stats CSV of this career (player_seasons, team_seasons, games, player_careers, team_all_time)."""
-        return stats_export.read_csv(self.root / "stats" / f"{name}.csv")
+        """A stats CSV of this career (player_seasons, team_seasons, games, player_careers, team_all_time).
+        Teams and conferences are ids; "name" is what a team is called now."""
+        rows = stats_export.read_csv(self.root / "stats" / f"{name}.csv")
+        if name in ("team_seasons", "team_all_time"):
+            for r in rows:
+                r["name"] = self.team_name_or_id(r["team"])
+        return rows
+
+    def team_name_or_id(self, team):
+        """For teams that may have left the league, or None."""
+        return self.season.teams_meta.get(team, {}).get("name", team)
+
+    def with_names(self, rows):
+        """The rows of a stats CSV with names in place of team and conference ids."""
+        conferences = {i: x["short_name"] for i, x in self.season.conferences.items()}
+        out = []
+        for r in rows:
+            r = dict(r)
+            for k in ("team", "home", "away", "winner", "transfer_from"):
+                if r.get(k):
+                    r[k] = self.team_name_or_id(r[k])
+            if r.get("teams"):
+                r["teams"] = ", ".join(self.team_name_or_id(t) for t in r["teams"].split("|"))
+            if r.get("conference"):
+                r["conference"] = conferences.get(r["conference"], r["conference"])
+            out.append(r)
+        return out

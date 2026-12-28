@@ -4,12 +4,13 @@ from pathlib import Path
 from basketball_sim.entities.data_loader import _read, write_json
 from basketball_sim.entities.player import Player, PlayerGenerator
 from basketball_sim.entities.team import Team
-from basketball_sim.simulation.helpers import position_for_height
+from basketball_sim.simulation.helpers import POSITION_HEIGHTS, POSITIONS, missing_positions, pick_position, position_for_height
 from basketball_sim.simulation.league.tiers import conference_tier, tier_value
 
 
-def generate_roster(team, conference, season, gen, cfg, talent_bonus=0.0):
-    """One team's roster as a JSON-ready dict. talent_bonus: program tier edge (rating points)."""
+def generate_roster(team, conference, season, gen, cfg, talent_bonus=0.0, minimums=None, mix=None):
+    """One team's roster as a JSON-ready dict. talent_bonus: program tier edge (rating points).
+    minimums: {position: fewest players}. mix: {position: share} for the rest of the roster."""
     rng = gen.rng
     talent = rng.gauss(conference["talent_mean"] + talent_bonus, cfg["team_talent_std"])
 
@@ -18,11 +19,15 @@ def generate_roster(team, conference, season, gen, cfg, talent_bonus=0.0):
         classes.append(rng.choice(list(cfg["class_mix"])))
     classes = classes[: cfg["roster_size"]]
 
+    positions = [p for p, n in missing_positions({}, minimums).items() for _ in range(n)][: len(classes)]
+    positions += [pick_position(rng, mix) for _ in range(len(classes) - len(positions))]
+    rng.shuffle(positions)
+
     season_year = season.split("-")[0]
     used_numbers = set()
     players = []
     for i, cls in enumerate(classes, start=1):
-        p = gen.create_college_player(talent, cls, spread=cfg["player_talent_std"])
+        p = gen.create_college_player(talent, cls, spread=cfg["player_talent_std"], position=positions[i - 1])
         jersey = rng.choice([n for n in list(range(0, 6)) + list(range(10, 35)) if n not in used_numbers])
         used_numbers.add(jersey)
         last, first = [x.strip() for x in p.name.split(",")]
@@ -66,13 +71,41 @@ def generate_all(teams, membership, conferences, season, cfg, seed=None, setting
     """settings: full sim_settings, for the program-tier talent bonus."""
     gen = PlayerGenerator(seed=seed)
     team_conf = {t: c for c, members in membership.items() for t in members}
+    rec_cfg = (settings or {}).get("recruiting", {})
     return {
         t["id"]: generate_roster(
             t, conferences[team_conf[t["id"]]], season, gen, cfg,
             talent_bonus=tier_value(settings, "roster_talent_bonus",
-                                    conference_tier(team_conf[t["id"]], settings)))
+                                    conference_tier(team_conf[t["id"]], settings)),
+            minimums=rec_cfg.get("position_minimums"), mix=rec_cfg.get("position_mix"))
         for t in teams
     }
+
+
+def fill_positions(roster, minimums):
+    """Bring a roster up to the position minimums by changing the height of players at positions
+    with someone to spare, as few inches as possible. Returns how many players changed."""
+    changed = 0
+    while True:
+        counts = {p: 0 for p in POSITIONS}
+        for p in roster["players"]:
+            counts[p["position"]] += 1
+        missing = missing_positions(counts, minimums)
+        spare = [p for p in roster["players"] if counts[p["position"]] > minimums.get(p["position"], 0)]
+        if not missing or not spare:
+            return changed
+
+        def move(p, position):
+            low, high = POSITION_HEIGHTS[position]
+            return max(low, min(high, p["measurables"]["height_in"])) - p["measurables"]["height_in"]
+
+        player, position = min(((p, pos) for p in spare for pos in missing),
+                               key=lambda x: (abs(move(*x)), x[0]["id"], x[1]))
+        inches, body = move(player, position), player["measurables"]
+        body["height_in"] += inches
+        body["weight_lb"] = max(170, min(300, round(body["weight_lb"] + 3.1 * inches)))
+        player["position"] = position
+        changed += 1
 
 
 # ---------------------------

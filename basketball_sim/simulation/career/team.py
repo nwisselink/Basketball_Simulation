@@ -87,7 +87,7 @@ class TeamMixin:
 
     def suggest_gameplan(self, opponent):
         """(plan, reasons) from the assistants. Doesn't save it."""
-        return scouting.suggest(self.team, self.season.teams[opponent])
+        return scouting.suggest(self.team, self.season.teams[opponent], "deep")
 
     def test_gameplans(self, opponent, plans, games=120, progress=None):
         """Play the matchup many times with each plan, without touching the season. plans: {name: plan
@@ -119,6 +119,7 @@ class TeamMixin:
             gp = t.get("GP", 0)
             rows.append({
                 "id": p.id, "name": display_name(p), "position": p.position, "height": p.measurables["height"],
+                "weight_lb": p.measurables["weight"],
                 "minutes": p.minutes, "ovr": p.ovr, "scouting": ", ".join(scouting.tags(p, group)),
                 "PPG": t.get("PTS", 0) / gp if gp else 0.0, "APG": t.get("AST", 0) / gp if gp else 0.0,
                 "3PA": t.get("3PA", 0) / gp if gp else 0.0,

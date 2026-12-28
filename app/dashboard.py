@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
+from app.coach.development import page_development  # noqa: E402
 from app.coach.gameplan import page_gameplan  # noqa: E402
 from app.coach.home import page_home  # noqa: E402
 from app.coach.live_game import page_live  # noqa: E402
@@ -25,6 +26,7 @@ from app.coach.start import start_screen  # noqa: E402
 from app.common import PHASE_LABELS, career  # noqa: E402
 from app.lab.in_career import page_lab  # noqa: E402
 from app.league.awards import page_awards  # noqa: E402
+from app.league.draft import page_draft  # noqa: E402
 from app.league.history import page_history  # noqa: E402
 from app.league.news import page_news  # noqa: E402
 from app.league.polls import page_media  # noqa: E402
@@ -35,8 +37,8 @@ from app.recruiting.nil import page_nil  # noqa: E402
 from app.recruiting.offseason import page_recruiting  # noqa: E402
 
 st.set_page_config(page_title="CBB Coach", layout="wide")
-PAGES = ["Home", "League News", "Live Game", "Roster & Strategy", "Gameplan", "Schedule", "Teams", "Standings", "Top 25 & Brackets", "Postseason", "Stats",
-         "Awards", "Recruiting", "NIL", "Analytics Lab", "History", "Settings"]
+PAGES = ["Home", "League News", "Live Game", "Roster & Strategy", "Player Development", "Gameplan", "Schedule", "Teams", "Standings", "Top 25 & Brackets", "Postseason", "Stats",
+         "Awards", "NBA Draft", "Recruiting", "NIL", "Analytics Lab", "History", "Settings"]
 
 
 def main():
@@ -66,7 +68,7 @@ def main():
         st.session_state["flash"] = ("success", st.session_state["flash"][1])
 
     {"Home": page_home, "League News": page_news, "Live Game": page_live, "Roster & Strategy": page_roster, "Schedule": page_schedule,
-     "Teams": page_teams, "Gameplan": page_gameplan, "Analytics Lab": page_lab,
+     "Player Development": page_development, "NBA Draft": page_draft, "Teams": page_teams, "Gameplan": page_gameplan, "Analytics Lab": page_lab,
      "Standings": page_standings, "Top 25 & Brackets": page_media, "Postseason": page_postseason, "Stats": page_stats,
      "Awards": page_awards, "Recruiting": page_recruiting, "NIL": page_nil, "History": page_history,
      "Settings": page_settings}[page](c)

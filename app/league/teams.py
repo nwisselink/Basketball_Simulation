@@ -4,7 +4,7 @@ import streamlit as st
 
 from app.coach.gameplan import scheme_text
 from app.coach.live_game import play_by_play
-from app.common import highlight_you, team_banner
+from app.common import show_columns, highlight_you, team_banner
 from basketball_sim.simulation.career import RATING_KEYS
 
 
@@ -78,8 +78,8 @@ def page_teams(c):
     roster_tab, schedule_tab, stats_tab, program_tab = st.tabs(["Roster", "Schedule", "Team stats", "Program"])
     with roster_tab:
         df = pd.DataFrame(c.roster_rows(team))
-        st.dataframe(df[["jersey", "name", "position", "class", "ovr", "potential", "starter", "GP", "MPG", "PPG", "RPG",
-                         "APG", "stars", "transfer_from", "honors"] + RATING_KEYS],
+        st.dataframe(show_columns(c, df, ["jersey", "name", "position", "class", "ovr", "potential", "starter", "GP", "MPG", "PPG", "RPG",
+                         "APG", "stars", "transfer_from", "honors"] + RATING_KEYS),
                      hide_index=True, width="stretch", height=38 + 35 * len(df))
     with schedule_tab:
         rows = c.schedule_rows(team)

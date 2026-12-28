@@ -1,7 +1,7 @@
 """How good the computer's programs are (coach mode): the Opponents object of a career.
 
 level        how much their coaches prepare for a game (LEVELS). It picks:
-    plan     none, "stars" (only their best players), "full" (what your assistants would do) or
+    plan     none, "stars" (only their best players), "full" (also a play for your defense) or
              "deep" (also a defense for what you run, knowing the gameplan you saved for them)
     adjust   when a coach changes his plan during a game you coach live: never, at the half, or at
              every media timeout too

@@ -16,7 +16,8 @@ import statistics
 from basketball_sim.engine.advanced import AdvancedGame
 from basketball_sim.engine.boxscore import display_name
 from basketball_sim.engine.schemes import (
-    COUNTERS, COVERAGES, DEFENSES, MAX_DOUBLES, PLAYS, check_players, check_scheme, team_scheme,
+    COUNTERS, COVERAGES, DEFENSES, MAX_DOUBLES, PLAYS, check_players, check_scheme, scoring, stopping,
+    team_scheme,
 )
 from basketball_sim.engine.tactics import SHOTS, TEMPO
 
@@ -30,14 +31,6 @@ SHOOTER = 80
 
 def rotation(team, size=8):
     return sorted(team.roster, key=lambda p: (-p.minutes, -p.ovr))[:size]
-
-
-def scoring(p):
-    return (p.ratings["shooting"] + p.ratings["finishing"]) / 2
-
-
-def stopping(p):
-    return .6 * p.ratings["perimeter_defense"] + .4 * p.ratings["interior_defense"]
 
 
 def tags(p, group):
@@ -100,8 +93,8 @@ def best_defense(play, usual):
 
 def suggest(mine, theirs, depth="full", known=None):
     """The assistants' gameplan for `mine` against `theirs` (Team objects), and why.
-    depth: "stars" only plans for their best players, "deep" also picks a defense for their
-    offense. known: the scheme they will run, if it isn't their usual one."""
+    depth: "stars" only plans for their best players, "deep" (what the user's assistants do) also
+    picks a defense for their offense. known: the scheme they will run, if it isn't their usual one."""
     group, five = rotation(theirs), rotation(mine, 5)
     their, scheme, players, why = known or team_scheme(theirs), {}, {}, []
 

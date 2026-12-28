@@ -1,7 +1,7 @@
 """NIL deals with recruits, transfers and the current players."""
 from basketball_sim.simulation.coaching.difficulty import recruiting_points
 from basketball_sim.simulation.helpers import mean_rating
-from basketball_sim.simulation.recruiting import offseason, transfer_portal
+from basketball_sim.simulation.recruiting import draft, transfer_portal
 from basketball_sim.simulation.recruiting.nil import NilMarket, largest, money
 from basketball_sim.simulation.recruiting.season_recruiting import full_name
 
@@ -56,7 +56,8 @@ class NilMixin:
     def _staff_retention(self):
         """Pay the best returning players what they ask, as far as the staff's share goes."""
         left = min(self.settings["nil"]["staff_retention_share"] * self.nil_budget,
-                   self.nil_budget - sum(self._recruit_deals.values()))
+                   self.nil_budget - sum(self._recruit_deals.values())
+                   - sum(self.recruits.nil_fixed.values() if self.recruits else ()))
         deals = {}
         for p in sorted(self._returning(), key=lambda p: -mean_rating(p["ratings"])):
             ask = self.nil.ask(p)
@@ -67,11 +68,13 @@ class NilMixin:
 
     def _staff_spring_nil(self):
         left = self.nil_budget - sum(self.retention.values()) - sum(self._recruit_deals.values())
-        targets = [r for r in self.offseason_state["board"] if r["id"] in self.offers]
-        self.nil_offers = self.nil.spread(targets, left, self.open_spots)
+        fixed = {pid: a for pid, a in (self.nil_fixed or {}).items() if pid in self.offers}
+        targets = [r for r in self.offseason_state["board"] if r["id"] in self.offers and r["id"] not in fixed]
+        self.nil_offers = {**self.nil.spread(targets, left - sum(fixed.values()), self.open_spots - len(fixed)), **fixed}
 
     def _staff_offers(self):
         """The assistants' offseason offers, with NIL if it is on."""
+        self._staff_scouting()
         self.offers = self.auto_offers()
         if self.nil:
             self._staff_spring_nil()
@@ -87,6 +90,43 @@ class NilMixin:
         need = sum(retention.values()) + sum(signed.values()) + largest(offers.values(), spots)
         if need > self.nil_budget + 0.5:
             raise ValueError(f"Those NIL deals could cost {money(need)}. Your budget is {money(self.nil_budget)}.")
+
+    def set_nil_offer(self, pid, amount):
+        """Change one recruit's NIL offer, whoever runs the rest. While the staff spends the money, an
+        offer set here stays as it is and they work around it; 0 gives the recruit back to them."""
+        if not self.nil:
+            raise ValueError("NIL is off. Turn it on in Settings.")
+        amount = self._clean_amounts({pid: amount}).get(pid, 0.0)
+        spring, rec = self.phase == "recruiting", self.recruits
+        if not spring:
+            self._require_season_recruiting()
+        targets, others = (self.offers, self.nil_offers) if spring else (rec.plan, rec.nil_offers)
+        if pid not in targets:
+            raise ValueError("Offer him a scholarship first." if spring else "Give him weekly hours first.")
+        if self.manual_nil_offers:
+            offers = {**others, pid: amount}
+            if spring:
+                self.set_offers(self.offers, offers)
+            else:
+                self.set_recruiting_plan(rec.plan, nil=offers)
+            return
+        if spring and self.nil_fixed is None:
+            self.nil_fixed = {}
+        fixed = self.nil_fixed if spring else rec.nil_fixed
+        new = {**{k: v for k, v in fixed.items() if k in targets}, pid: amount}
+        # The staff moves its own retention deals out of the way during the season
+        kept = self.retention if spring or self.nil_mode == "manual" else {}
+        need = sum(kept.values()) + sum(self._recruit_deals.values()) + sum(new.values())
+        if need > self.nil_budget + 0.5:
+            raise ValueError(f"Those NIL deals could cost {money(need)}. Your budget is {money(self.nil_budget)}.")
+        fixed[pid] = amount
+        if not amount:
+            del fixed[pid]
+        if spring:
+            self._staff_spring_nil()
+        else:
+            self._staff_nil()
+        self.save()
 
     def set_retention(self, deals):
         """deals: {player id: NIL amount} to keep players who could return next season."""
@@ -132,7 +172,8 @@ class NilMixin:
 
     def retention_rows(self):
         """Players who could be back next season: asking price, deal and chance to leave."""
-        mult, off_cfg = self._leave_multipliers(), self.settings["offseason"]
+        mult = self._leave_multipliers()
+        pros = {r["id"]: r["chance"] for r in draft.board(self.season, self.settings) if r["team"] == self.team_id}
         portal_cfg = self.settings.get("transfer_portal", {"enabled": False})
         players = self.season.rosters[self.team_id]["players"]
         rotation = transfer_portal.rotation_average(players)
@@ -140,7 +181,7 @@ class NilMixin:
         for p in self._returning():
             t = self.season.player_totals.get(p["id"], {})
             mpg = t["MIN"] / t["GP"] if t.get("GP") else 0.0
-            pro = min(1.0, offseason.early_entry_prob(p, off_cfg) * mult[p["id"]])
+            pro = min(1.0, pros[p["id"]] * mult[p["id"]])
             portal = 0.0
             if portal_cfg.get("enabled"):
                 portal, _ = transfer_portal.entry_probability(p, mpg, rotation, self.prestige.get(self.team_id, 50),
@@ -149,7 +190,8 @@ class NilMixin:
             rows.append({
                 "id": p["id"], "name": full_name(p), "class": p["class"], "position": p["position"],
                 "ovr": round(mean_rating(p["ratings"]), 1), "potential": p.get("potential"), "MPG": round(mpg, 1),
+                "height_in": p["measurables"]["height_in"], "weight_lb": p["measurables"]["weight_lb"],
                 "market": self.nil.market(p), "ask": self.nil.ask(p), "deal": self.retention.get(p["id"], 0.0),
                 "leave_risk": round(100 * (pro + (1 - pro) * portal)),
             })
-        return sorted(rows, key=lambda r: -r["ovr"])
+        return sorted(rows, key=lambda r: -r["MPG" if self.hide_ratings else "ovr"])

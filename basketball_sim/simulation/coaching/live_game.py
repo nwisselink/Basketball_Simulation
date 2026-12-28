@@ -245,17 +245,18 @@ class LiveGame:
         floor = team.get_lineup()
         stats = self.game.data.player_stats
         rows = []
-        for p in team.roster:
+        for p in sorted(team.roster, key=lambda p: -p.minutes):
             s = stats[p] if p in stats else {}
             get = lambda k, s=s: s.get(k, 0)  # noqa: E731
             rows.append({
                 "id": p.id, "on": p in floor, "name": display_name(p), "pos": p.position, "ovr": p.ovr,
+                "height_in": round(p.measurables["height"]), "weight_lb": round(p.measurables["weight"]),
                 "energy": round(100 * (1 - min(1.0, max(0.0, p.fatigue)))), "PF": p.fouls,
                 "out": p.fouls >= team.foul_limit, "MIN": round(get("MIN")), "PTS": get("PTS"),
                 "FG": f"{get('FGM')}-{get('FGA')}", "3PT": f"{get('3PM')}-{get('3PA')}",
                 "FT": f"{get('FTM')}-{get('FTA')}", "REB": get("REB"), "AST": get("AST"), "STL": get("STL"),
                 "TOV": get("TOV")})
-        return sorted(rows, key=lambda r: (not r["on"], -r["MIN"], -r["ovr"]))
+        return sorted(rows, key=lambda r: (not r["on"], -r["MIN"]))
 
     def team_rows(self):
         """Team comparison: one row per stat, the user's team first."""

@@ -1,10 +1,12 @@
 """Start a new career or load one."""
 import streamlit as st
 
-from app.coach.settings import opponents_picker, options_picker
+from app.coach.league_names import names_picker
+from app.coach.settings import FOG_HELP, opponents_picker, options_picker
 from app.common import flash, show_flash
 from basketball_sim.entities import data_loader as dl
 from basketball_sim.simulation.career import PRESETS, Career, list_careers
+from basketball_sim.simulation.league.success import margins
 
 
 def available_seasons():
@@ -15,16 +17,17 @@ def available_seasons():
 
 def start_screen():
     st.title("College Basketball Coach")
-    st.caption("Take over any of the Division I programs and run it season after season.")
+    st.caption("Take over any program in the country and run it season after season.")
     show_flash()
     new_tab, load_tab = st.tabs(["New career", "Load career"])
 
     with new_tab:
+        names = names_picker("new")
         seasons = available_seasons()
         season = st.selectbox("Starting season", seasons, index=0)
         membership = dl.load_cbb_season_conferences(season)
-        conferences = dl.load_cbb_conferences()
-        teams = {t["id"]: t for t in dl.load_cbb_teams()}
+        conferences = {i: {**x, **names["conferences"][i]} for i, x in dl.load_cbb_conferences().items()}
+        teams = {t["id"]: {**t, **names["teams"][t["id"]]} for t in dl.load_cbb_teams()}
         team_conf = {t: c for c, m in membership.items() for t in m}
 
         conf_ids = sorted(membership, key=lambda c: (not conferences[c]["power_conference"],
@@ -45,8 +48,21 @@ def start_screen():
         seed = c1.number_input("Random seed (0 = random)", min_value=0, value=0, step=1)
         regenerate = c2.checkbox("Generate brand-new rosters for every team",
                                  help="Otherwise the saved rosters for this season are used.")
+        real, tuning = dl.load_current_success(), dl.load_cbb_settings()["roster_generation"]["current_success"]
+        usable = bool(real) and (regenerate or real["season"] == season)
+        success = st.slider("Current success in the starting rosters", 0, 100, round(100 * tuning["weight"]), 5, format="%d%%",
+                            disabled=not usable, help="How much each team's players follow how good the program really is "
+                            "right now, whatever its prestige. 0%: only its conference and luck. 100%: only real results.")
+        if usable:
+            ranks = margins(real, tuning["season_weights"])
+            if team_id in ranks:
+                st.caption(f"{teams[team_id]['name']}'s real results rank "
+                           f"#{sorted(ranks, key=lambda t: -ranks[t]).index(team_id) + 1} of {len(ranks)}, mostly by {real['season']}.")
+        elif real:
+            st.caption("Saved rosters of later seasons keep the strength they grew into.")
         st.markdown("**How much do you want to manage?** You can change this any time in Settings.")
         options = options_picker("new", PRESETS["Standard"])
+        fog = st.checkbox("Hide ratings on every team", help=FOG_HELP + " You can change this any time in Settings.")
         st.markdown("**How good are the other teams?** Single teams and conferences can be set in Settings later.")
         cpu = opponents_picker("new")
         if options["engine"] == "simple":
@@ -66,7 +82,8 @@ def start_screen():
                 st.session_state["career"] = Career(name, team_id, start_season=season,
                                                     seed=int(seed) or None, regenerate_rosters=regenerate,
                                                     overwrite=overwrite, level=cpu["level"], power=cpu["power"],
-                                                    cpu_recruiting=cpu["recruiting"], **options)
+                                                    cpu_recruiting=cpu["recruiting"],
+                                                    current_success=success / 100, hide_ratings=fog, names=names, **options)
             flash(f"Welcome to {teams[team_id]['name']}, coach.")
             st.rerun()
 

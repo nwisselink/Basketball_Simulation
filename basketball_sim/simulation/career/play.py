@@ -44,6 +44,7 @@ class PlayMixin:
         new_week = week > self.week
         if new_week:
             self.week = week
+            self._train_until(week)
             self.season.compute_srs()
             if self.recruits:
                 win_pct = {t: r.win_pct for t, r in self.season.records.items() if r.games}
@@ -214,6 +215,7 @@ class PlayMixin:
 
     def _complete_season(self):
         season = self.season
+        self._train_until(self._week_of(season.season_cfg["championship_game"]))
         if self.recruits:
             self._advance_recruiting(self.recruits.total_weeks, {t: r.win_pct for t, r in season.records.items()})
             self._staff_nil()

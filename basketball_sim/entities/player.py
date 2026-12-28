@@ -1,6 +1,7 @@
 import random
 
 from basketball_sim.entities.data_loader import load_cbb_names
+from basketball_sim.simulation.helpers import POSITION_HEIGHTS
 
 RATING_KEYS = [
     "shooting", "finishing", "ball_handling", "passing",
@@ -45,11 +46,12 @@ class PlayerGenerator:
     # PUBLIC
     # ---------------------------
 
-    def create_college_player(self, talent_mean, class_year, spread=7.0):
-        """talent_mean: the program's average rating level (about 45-75)."""
+    def create_college_player(self, talent_mean, class_year, spread=7.0, position=None):
+        """talent_mean: the program's average rating level (about 45-75). position: gives him a
+        height for it; None for any height."""
         age_range, bump, eligibility = self.COLLEGE_CLASSES[class_year]
         archetype = self.rng.choice(list(self.ARCHETYPES.keys()))
-        measurables = self.generate_measurables()
+        measurables = self.generate_measurables(position)
         ratings = self.generate_ratings(talent_mean + bump, archetype, spread=spread)
         ovr = sum(ratings.values()) / len(ratings)
         potential = min(99.0, ovr + self._truncated_normal(8, 4, 0, 25))
@@ -76,8 +78,11 @@ class PlayerGenerator:
     # MEASURABLES
     # ---------------------------
 
-    def generate_measurables(self):
-        height = self._truncated_normal(79, 3.5, 72, 87)
+    def generate_measurables(self, position=None):
+        low, high = POSITION_HEIGHTS[position] if position else (72, 87)
+        if position:  # any height that rounds to one in the range
+            low, high = max(72, low - 0.4), min(87, high + 0.4)
+        height = self._truncated_normal(79, 3.5, low, high)
         weight_mean = 3.1 * height - 100
         weight = self._truncated_normal(weight_mean, 18, 170, 300)
 

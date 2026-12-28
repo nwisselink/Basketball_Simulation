@@ -286,7 +286,7 @@ def rows(awards, conference_names=None):
     if "mop" in tourney:
         add("tournament", "Final Four Most Outstanding Player", tourney["mop"])
     for e in tourney.get("all_tournament", []):
-        add("tournament", "NCAA All-Tournament Team", e)
+        add("tournament", "National All-Tournament Team", e)
     for conf, a in awards.get("conference", {}).items():
         name = names.get(conf, conf)
         for key, label in CONFERENCE:

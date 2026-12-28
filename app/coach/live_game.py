@@ -8,7 +8,7 @@ import streamlit as st
 
 from app.coach.gameplan import DEFENSE_NOTES, player_plans
 from app.coach.play_controls import play_action
-from app.common import ROUND_LABELS, go_to, show_flash
+from app.common import career, player_label, show_columns, ROUND_LABELS, go_to, show_flash
 from basketball_sim.engine.boxscore import display_name
 from basketball_sim.engine.schemes import COVERAGES, SWITCHING
 
@@ -93,7 +93,7 @@ def live_view(c, live, auto, speed):
             c.save()
             st.rerun()
 
-    event = "NCAA Tournament" if live.info["type"] == "ncaa" else live.info["type"].replace("_", " ").capitalize()
+    event = f"{career().league_name} Tournament" if live.info["type"] == "ncaa" else live.info["type"].replace("_", " ").capitalize()
     st.caption(f"{live.info['date']} · {event}"
                + (f" · {ROUND_LABELS.get(live.info['round'], '')}" if live.info["round"] else ""))
     scoreboard(c, live)
@@ -145,7 +145,7 @@ def live_view(c, live, auto, speed):
                   "energy": st.column_config.ProgressColumn("energy", width="small", min_value=0, max_value=100, format="%d")}
         for tab, which in ((mine, live.user), (theirs, live.opp)):
             with tab:
-                st.dataframe(pd.DataFrame(live.player_rows(which))[columns], hide_index=True, width="stretch",
+                st.dataframe(show_columns(career(), pd.DataFrame(live.player_rows(which)), columns), hide_index=True, width="stretch",
                              height=492, column_config=config)
         with compare:
             st.dataframe(pd.DataFrame(live.team_rows()), hide_index=True, width="stretch")
@@ -189,7 +189,7 @@ def live_controls(live, act):
             f"{their['defense']}, switching: {their['switching'].lower()}, pick: {their['coverage'].lower()}")
         st.caption(f"**{live.other.name}** runs {their['play'].replace('Balanced', 'a balanced offense')} · defense: {guard}")
     rows = live.player_rows(live.user)
-    names = {r["id"]: f"{r['name']} ({r['pos']}, {r['ovr']:.0f})" for r in rows}
+    names = {r["id"]: player_label(career(), r["name"], r["pos"], r["height_in"], f"{r['ovr']:.0f}") for r in rows}
     d = st.columns([2, 1], vertical_alignment="bottom")
     options = [None] + [r["id"] for r in rows]
     calls["go_to"] = d[0].selectbox("Go-to player", options, index=options.index(t["go_to"]), key=f"live_go_{key}",
@@ -199,15 +199,17 @@ def live_controls(live, act):
                                   help="Foul as soon as they get the ball: stops the clock, gives up free throws.")
     if advanced:
         foes = sorted(live.other.roster, key=lambda p: (-p.minutes, -p.ovr))
-        stoppers = {p.id: f"{display_name(p)} ({p.position}, defense {p.ratings['perimeter_defense']:.0f}/"
-                          f"{p.ratings['interior_defense']:.0f})" for p in foes}
+        stoppers = {p.id: player_label(career(), display_name(p), p.position, p.measurables["height"],
+                                       f"defense {p.ratings['perimeter_defense']:.0f}/{p.ratings['interior_defense']:.0f}")
+                    for p in foes}
         with st.expander("Their players: double, deny, sag off, pick coverage, matchups", expanded=bool(t.get("players"))):
             calls["attack"] = st.selectbox(
                 "Attack a defender", [None, *stoppers], index=[None, *stoppers].index(t.get("attack")), key=f"live_attack_{key}",
                 format_func=lambda i: "Nobody in particular" if i is None else stoppers[i])
             box = {r["id"]: r for r in live.player_rows(live.opp)}
             calls["players"] = player_plans(
-                [{"id": p.id, "name": display_name(p), "position": p.position, "ovr": p.ovr, "shooting": p.ratings["shooting"],
+                [{"id": p.id, "name": display_name(p), "position": p.position, "height": p.measurables["height"],
+                  "weight_lb": p.measurables["weight"], "ovr": p.ovr, "shooting": p.ratings["shooting"],
                   "finishing": p.ratings["finishing"]} for p in foes if p.minutes > 0 or box[p.id]["on"]],
                 live.team.roster, t.get("players") or {}, f"live_players_{key}")
     if calls != {k: v for k, v in t.items() if k in calls}:

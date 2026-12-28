@@ -42,7 +42,7 @@ def play_action(c, label, fn, nothing=None):
 
 def postseason_controls(c):
     day = c.season.next_postseason_date
-    stage = "NCAA Tournament" if c.field_selected else "Conference tournaments"
+    stage = f"{c.league_name} Tournament" if c.field_selected else "Conference tournaments"
     seed = c.season.ncaa.get("seeds", {}).get(c.team_id)
     if c.still_alive:
         where = f" as a **{seed['seed']} seed** in the {seed['region']}" if seed else ""
@@ -52,7 +52,7 @@ def postseason_controls(c):
                                                       "You didn't make the field."))
     else:
         st.info(f"{stage}. Next games: **{day}**. Your conference tournament is over; "
-                "the NCAA field is announced when they all finish.")
+                f"the {c.league_name} field is announced when they all finish.")
     if c.live:
         st.info("Finish the game you're coaching on the **Live Game** page first.")
         return
@@ -62,9 +62,9 @@ def postseason_controls(c):
     if b[0].button("Play next day", width="stretch"):
         play_action(c, "Playing...", c.play_next_postseason_day, f"Games of {day} are in.")
     if b[1].button("Play to my next game", width="stretch", disabled=not c.still_alive):
-        play_action(c, "Playing...", c.play_until_next_postseason_game, "The NCAA field is set.")
+        play_action(c, "Playing...", c.play_until_next_postseason_game, f"The {c.league_name} field is set.")
     if not c.field_selected and b[2].button("Sim to Selection Sunday", width="stretch"):
-        play_action(c, "Playing conference tournaments...", c.sim_to_selection_sunday, "The NCAA field is set.")
+        play_action(c, "Playing conference tournaments...", c.sim_to_selection_sunday, f"The {c.league_name} field is set.")
     if b[-2].button("Sim rest of postseason", width="stretch"):
         play_action(c, "Playing the rest of the postseason...", c.play_postseason)
 

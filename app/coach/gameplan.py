@@ -2,7 +2,7 @@
 import pandas as pd
 import streamlit as st
 
-from app.common import flash, run_action, show_flash, team_banner
+from app.common import career, player_label, show_columns, flash, run_action, show_flash, team_banner
 from basketball_sim.engine.boxscore import display_name
 from basketball_sim.engine.schemes import ATTENTION, COVERAGES, MAX_DOUBLES, OFFENSES, PLAYER_COVERAGES, SWITCHING
 from basketball_sim.engine.tactics import SHOTS, TEMPO
@@ -30,7 +30,8 @@ def player_plans(rows, ours, plans, key):
                            "coverage": plans.get(r["id"], {}).get("coverage", "Team rule"),
                            "defender": plans.get(r["id"], {}).get("defender")} for r in rows])
     shown["defender"] = shown["defender"].astype(object).where(shown["defender"].notna(), None)
-    names = {p.id: f"{display_name(p)} ({p.position}, {p.ovr:.0f})" for p in ours}
+    shown = show_columns(career(), shown)
+    names = {p.id: player_label(career(), display_name(p), p.position, p.measurables["height"], f"{p.ovr:.0f}") for p in ours}
     editable = ["attention", "coverage", "defender"]
     first = ["id", "name", *editable] + ["scouting"] * ("scouting" in shown)
     edited = st.data_editor(
@@ -47,7 +48,7 @@ def player_plans(rows, ours, plans, key):
             "defender": st.column_config.SelectboxColumn("guarded by", options=list(names), format_func=lambda i: names.get(i, "By size"),
                                                          help="Your player on him whenever both are on the floor. Empty: matched up by size."),
             **{k: st.column_config.NumberColumn(format="%.1f") for k in ("PPG", "APG", "3PA")},
-            **{k: st.column_config.NumberColumn(format="%.0f") for k in ("3P%", "height", "minutes", "ovr")},
+            **{k: st.column_config.NumberColumn(format="%.0f") for k in ("3P%", "height", "weight_lb", "minutes", "ovr")},
         })
     return read_plans(edited.to_dict("records"), plans)
 
@@ -105,22 +106,25 @@ def gameplan_editor(c, opp, prefix):
                               key=f"{key}_{part}")
         if value not in ("Normal", "Balanced"):
             scheme[part] = value
-    mine = {x.id: f"{display_name(x)} ({x.position}, {x.ovr:.0f})" for x in sorted(c.team.roster, key=lambda x: -x.minutes)}
+    mine = {x.id: player_label(c, display_name(x), x.position, x.measurables["height"], f"{x.ovr:.0f}") for x in sorted(c.team.roster, key=lambda x: -x.minutes)}
     go_to = cols[2].selectbox("Go-to player", [None, *mine], index=[None, *mine].index(now.get("go_to") if now.get("go_to") in mine else None),
                               format_func=lambda i: "Nobody in particular" if i is None else mine[i], key=f"{key}_go")
     if go_to:
         scheme["go_to"] = go_to
     report = c.scouting_report(opp)
-    theirs = {r["id"]: f"{r['name']} ({r['position']}, defense {r['perimeter_defense']:.0f}/{r['interior_defense']:.0f})" for r in report}
+    theirs = {r["id"]: player_label(c, r["name"], r["position"], r["height"],
+                                    f"defense {r['perimeter_defense']:.0f}/{r['interior_defense']:.0f}") for r in report}
     attack = cols[3].selectbox("Attack a defender", [None, *theirs], index=[None, *theirs].index(plan.get("attack") if plan.get("attack") in theirs else None),
                                format_func=lambda i: "Nobody in particular" if i is None else theirs[i], key=f"{key}_attack",
-                               help="Your offense goes at whoever he guards and puts him in ball screens. The numbers are "
-                                    "his perimeter and interior defense. Doesn't work against zones.")
+                               help="Your offense goes at whoever he guards and puts him in ball screens. " + (
+                                   "" if c.hide_ratings else "The numbers are his perimeter and interior defense. ")
+                               + "Doesn't work against zones.")
 
     st.subheader("Their players")
     players = player_plans(report, sorted(c.team.roster, key=lambda x: -x.minutes), plan.get("players") or {}, key)
     st.caption("Click a cell to change it. " + " ".join(f"**{k}:** {v['text']}" for k, v in ATTENTION.items() if k != "Normal")
-               + f" You can double up to {MAX_DOUBLES} players. Assigned defenders and pick coverages need a man or press defense.")
+               + f" You can double up to {MAX_DOUBLES} players. Assigned defenders and pick coverages need a man or press defense. "
+               "A good defender on their best scorer counts most, as long as he isn't much shorter.")
 
     b = st.columns(3)
     new = {"scheme": scheme, "players": players, "attack": attack}

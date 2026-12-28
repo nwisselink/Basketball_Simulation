@@ -10,7 +10,7 @@ from basketball_sim.analytics import dynasty, lab
 from basketball_sim.engine.advanced import AdvancedGame
 from basketball_sim.engine.game_engine import Game
 from basketball_sim.engine.intermediate import IntermediateGame
-from basketball_sim.engine.schemes import CHOICES, DEFENSES, PLAYS, team_scheme
+from basketball_sim.engine.schemes import CHOICES, DEFENSES, PLAYS, holds, stopping, team_scheme
 from basketball_sim.entities import data_loader as dl
 from basketball_sim.simulation.career import PRESETS, Career
 from basketball_sim.simulation.coaching.live_game import LiveGame
@@ -257,6 +257,38 @@ def test_player_coverage_and_assigned_defender(sim):
     assert faced["B0"] > .9 * sum(faced.values()) > 0
 
 
+@pytest.mark.parametrize("engine", [IntermediateGame, AdvancedGame])
+def test_who_guards_the_star_matters(engine, team_factory, rules, settings):
+    """A stopper keeps the ball away from him and makes his shots harder, a weak defender does the
+    opposite, and it shows on the scoreboard. A much smaller man is no stopper."""
+    def points(defender):
+        star_points = team_points = 0.0
+        for i in range(90):
+            a, b = team_factory(name="A"), team_factory(name="B")
+            for t in (a, b):
+                for j, p in enumerate(t.roster):
+                    p.id = f"{t.name}{j}"
+            a.roster[0].ratings.update(shooting=82, finishing=82)
+            for j, level in ((1, 85), (2, 40)):
+                b.roster[j].ratings.update(perimeter_defense=level, interior_defense=level)
+            g = engine(a, b, rules=rules, engine=settings["engine"], neutral_site=True, rng=random.Random(i))
+            g.tactics["home"]["play"] = "Balanced"
+            g.tactics["away"].update(defense="Man", switching="Never", players={"A0": {"defender": defender}})
+            g.track = True
+            for p, d in details([g.run()], "home"):
+                for shot, spot in zip(p["shots"], d["shots"]):
+                    value = (3 if shot[0] == "three" else 2) * spot[7]
+                    team_points += value
+                    star_points += value * (shot[2] == "A0")
+        return star_points, team_points
+
+    stopper, weak = points("B1"), points("B2")
+    assert stopper[0] < .8 * weak[0] and stopper[1] < weak[1]
+    small, star = team_factory().roster[:2]
+    small.measurables = {**small.measurables, "height": star.measurables["height"] - 8}
+    assert holds(small, star) < stopping(small)
+
+
 def test_logged_chances_are_honest(sim):
     """Over many shots, points scored match the chances written down."""
     pairs = [(s[1], (3 if s[0] == "three" else 2) * spot[7]) for side in ("home", "away")
@@ -312,6 +344,9 @@ def test_gameplans_in_a_career(isolated_data):
     for t in list(c.season.teams)[:20]:
         if t != c.team_id:
             made, why = c.suggest_gameplan(t)
+            theirs = c.season.teams[t]  # a defense for what they run is part of it
+            changes, _ = scouting.best_defense(team_scheme(theirs)["play"], team_scheme(c.team))
+            assert changes.items() <= made["scheme"].items()
             c.set_gameplan(t, made)  # always a legal plan
             assert why and scouting.rotation(c.season.teams[t])
 

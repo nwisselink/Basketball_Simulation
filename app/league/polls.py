@@ -165,5 +165,5 @@ def computer_ratings(c):
     st.dataframe(highlight_you(df), hide_index=True, width="stretch", height=640, column_config=config)
     if not c.season.games:
         st.caption("Before the first game only Projected Power tells teams apart. The other two need results.")
-    st.caption("The selection committee still seeds the NCAA field by SRS (margin adjusted for schedule), "
+    st.caption(f"The selection committee still seeds the {c.league_name} field by SRS (margin adjusted for schedule), "
                "shown in Standings and on Home.")

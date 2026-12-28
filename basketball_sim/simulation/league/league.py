@@ -83,9 +83,11 @@ def history_entry(season, prestige):
 
 
 class League:
-    def __init__(self, start_season="2025-26", seed=None, regenerate_rosters=False, log=print, engine=None):
-        """engine: "simple", "mid_all" (intermediate) or "all" (advanced); None for the settings file."""
+    def __init__(self, start_season="2025-26", seed=None, regenerate_rosters=False, log=print, engine=None, names=None):
+        """names: from names.load(), None for the default names.
+        engine: "simple", "mid_all" (intermediate) or "all" (advanced); None for the settings file."""
         self.engine = engine
+        self.names = names
         self.start_season = start_season
         self.rng = random.Random(seed)
         self.seed = seed
@@ -107,7 +109,7 @@ class League:
         for i in range(n_seasons):
             self.log(f"\n######## {season_id} ########")
             season = CBBSeason(season_id, seed=self.rng.randrange(2**31),
-                               regenerate_rosters=self.regenerate and i == 0, log=self.log)
+                               regenerate_rosters=self.regenerate and i == 0, log=self.log, names=self.names)
             season.engine_mode = self.engine
             season.run()
             season.save()

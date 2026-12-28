@@ -4,6 +4,7 @@ from html import escape
 import streamlit as st
 
 from basketball_sim.entities import data_loader as dl
+from basketball_sim.simulation.career import RATING_KEYS
 
 
 PHASE_LABELS = {
@@ -19,13 +20,44 @@ ROUND_LABELS = {"first_four": "First Four", "r64": "Round of 64", "r32": "Round 
 DOLLARS = st.column_config.NumberColumn(format="$%dK")
 
 
+# Everything that gives a player's quality away while the career hides ratings
+HIDDEN = {"ovr", "potential", "OVR", "POT", "peak_ovr", "archetype", "scouting", *RATING_KEYS}
+
+
+def hides_ratings(c):
+    return bool(c and c.hide_ratings)
+
+
+def show_columns(c, df, columns=None):
+    """These columns of a table of players (default all). While ratings are hidden they are left out,
+    and height and weight take their place. Every table with ratings has to go through here."""
+    columns = list(df.columns) if columns is None else list(columns)
+    if not hides_ratings(c):
+        return df[columns]
+    size = [x for x in ("height_in", "weight_lb") if x in df.columns and x not in columns]
+    out = []
+    for x in columns:
+        if x in HIDDEN:
+            out += size
+            size = []
+        else:
+            out.append(x)
+    return df[out]
+
+
+def player_label(c, name, position, height, rating):
+    """A name for a dropdown: with his rating, or his height while ratings are hidden."""
+    inches = round(height)
+    return f"{name} ({position}, {inches // 12}'{inches % 12}\")" if hides_ratings(c) else f"{name} ({position}, {rating})"
+
+
 def career():
     return st.session_state.get("career")
 
 
 def team_banner(c, team, line=""):
     """A team's name on its own colors."""
-    primary, secondary = dl.load_cbb_colors().get(team, ("#444444", "#FFFFFF"))
+    primary, secondary = c.season.teams_meta[team].get("colors") or dl.load_cbb_colors().get(team, ("#444444", "#FFFFFF"))
     meta = c.season.teams_meta[team]
     channels = [int(primary[i:i + 2], 16) / 255 for i in (1, 3, 5)]
     linear = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in channels]

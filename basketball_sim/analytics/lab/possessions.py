@@ -8,11 +8,28 @@ from basketball_sim.analytics.lab.basics import ENDS, ZONES, tracked
 # Possessions
 # ---------------------------
 
+def _chances(pts, end, taken):
+    """One possession as [(kind, points)]: every shot, trip to the line and turnover in it. An offensive
+    rebound starts a new chance, so a miss counts as a miss even if the team scores later."""
+    out = [[shot[0], shot[1]] for shot in taken]
+    if not out or end not in dict(ZONES):
+        out.append([end, 0])
+    free_throws = pts - sum(x[1] for x in out)
+    if free_throws:
+        if out[-1][0] == "free_throws" or (end in dict(ZONES) and (out[-1][1] or not taken)):
+            out[-1][1] += free_throws  # an and-one counts with the basket
+        else:  # made earlier, before an offensive rebound
+            out.append(["free_throws", free_throws])
+    return out
+
+
 def breakdown(seasons):
-    """How possessions ended: {"us": {end: {"share", "points"}}, "them": ...}, plus "all" with
-    count, points per possession, second-chance share and shooting by zone."""
+    """Both sides ("us", "them"): number of possessions, points per possession, second chances,
+    shooting by zone, "ends": {end: share of possessions that ended that way}, and "chances":
+    {end: {"count", "share", "points"}} with the points per attempt (see _chances)."""
     out = {}
     counts = {1: defaultdict(lambda: [0, 0]), 0: defaultdict(lambda: [0, 0])}
+    chances = {1: defaultdict(lambda: [0, 0]), 0: defaultdict(lambda: [0, 0])}
     shots = {1: defaultdict(lambda: [0, 0, 0]), 0: defaultdict(lambda: [0, 0, 0])}
     second = {1: [0, 0], 0: [0, 0]}
     for _, g in tracked(seasons):
@@ -20,6 +37,9 @@ def breakdown(seasons):
             c = counts[off][end]
             c[0] += 1
             c[1] += pts
+            for kind, value in _chances(pts, end, taken):
+                chances[off][kind][0] += 1
+                chances[off][kind][1] += value
             if orebs:
                 second[off][0] += 1
                 second[off][1] += pts
@@ -31,14 +51,16 @@ def breakdown(seasons):
     for off, side in ((1, "us"), (0, "them")):
         n = sum(c[0] for c in counts[off].values())
         pts = sum(c[1] for c in counts[off].values())
+        tries = sum(c[0] for c in chances[off].values())
         attempts = sum(z[0] for z in shots[off].values())
         out[side] = {
             "possessions": n, "points": pts / n if n else 0.0,
             "second_chance": second[off][0] / n if n else 0.0,
             "second_chance_points": second[off][1] / second[off][0] if second[off][0] else 0.0,
-            "ends": {k: {"share": counts[off][k][0] / n if n else 0.0,
-                         "points": counts[off][k][1] / counts[off][k][0] if counts[off][k][0] else 0.0}
-                     for k, _ in ENDS},
+            "ends": {k: {"share": counts[off][k][0] / n if n else 0.0} for k, _ in ENDS},
+            "chances": {k: {"count": chances[off][k][0], "share": chances[off][k][0] / tries if tries else 0.0,
+                            "points": chances[off][k][1] / chances[off][k][0] if chances[off][k][0] else 0.0}
+                        for k, _ in ENDS},
             "zones": {k: {"attempts": shots[off][k][0], "share": shots[off][k][0] / attempts if attempts else 0.0,
                           "made": shots[off][k][1] / shots[off][k][0] if shots[off][k][0] else 0.0,
                           "points": shots[off][k][2] / shots[off][k][0] if shots[off][k][0] else 0.0}

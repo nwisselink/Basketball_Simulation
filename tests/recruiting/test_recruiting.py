@@ -6,7 +6,7 @@ import pytest
 
 from basketball_sim.entities.player import PlayerGenerator
 from basketball_sim.simulation.helpers import mean_rating
-from basketball_sim.simulation.recruiting import recruiting
+from basketball_sim.simulation.recruiting import interest, recruiting
 
 
 @pytest.fixture
@@ -122,7 +122,80 @@ def test_class_rankings_sorted(pool, rec_cfg):
     assert sum(len(c["commits"]) for c in ranks) == sum(1 for t in commits.values() if t)
 
 
-def test_regions_cover_all_team_states():
+def test_every_team_state_is_on_the_map():
     from basketball_sim.entities.data_loader import load_cbb_teams
     states = {t["location"]["state"] for t in load_cbb_teams()}
-    assert states <= set(recruiting.STATE_REGION)
+    assert states <= set(interest.STATE_CENTER)
+    assert interest.closeness("NC", "NC") == 1 > interest.closeness("NC", "VA") > interest.closeness("NC", "TX") \
+        > interest.closeness("NC", "CA") > 0
+
+
+# ---------------------------
+# What recruits want, and their lists
+# ---------------------------
+
+def test_recruits_differ_but_never_change_their_minds(pool, rec_cfg):
+    likes = [interest.priorities(r, rec_cfg) for r in pool]
+    assert likes == [interest.priorities(r, rec_cfg) for r in pool]
+    assert len({max(x, key=x.get) for x in likes}) == len(interest.PRIORITIES)
+    assert all(interest.cares_about(r, rec_cfg) for r in pool)
+
+
+def test_lists_have_10_to_20_schools(pool, rec_cfg):
+    schools = {t: dict(s, id=t) for t, s in make_schools(80, prestige=[20 + i for i in range(80)]).items()}
+    lists = recruiting.find_lists(pool, schools, rec_cfg, keep={pool[0]["id"]: ["s0"]})
+    sizes = {len(v) for v in lists.values()}
+    assert min(sizes) >= 10 and max(sizes) <= 20 and len(sizes) > 5
+    assert "s0" in lists[pool[0]["id"]]
+    on = [sum(t in v for v in lists.values()) for t in ("s0", "s79")]
+    assert 0 < on[0] < on[1] < len(pool)  # good programs are on more lists, not on all of them
+    commits = recruiting.run_recruiting(pool[:60], schools, rec_cfg, random.Random(1), lists=lists)
+    assert all(t in lists[pid] for pid, t in commits.items())
+
+
+def test_recruit_opens_up_when_his_schools_are_full(pool, rec_cfg):
+    schools = make_schools(30, open_spots=1)
+    schools["s0"]["needs"]["open"] = 0
+    pid = pool[0]["id"]
+    assert recruiting.run_recruiting(pool[:1], schools, rec_cfg, random.Random(1), lists={pid: ["s0"]})[pid] not in (None, "s0")
+
+
+# ---------------------------
+# Position minimums
+# ---------------------------
+
+def test_last_scholarships_are_held_for_positions_of_need(rec_cfg):
+    players = [{"position": p, "ratings": {"a": 60.0}} for p in ["SG"] * 3 + ["SF"] * 3 + ["PF"] * 2 + ["C"] * 2]
+    needs = recruiting.team_needs(players, 13, rec_cfg["position_targets"], {p: 2 for p in ("PG", "SG", "SF", "PF", "C")})
+    assert needs["missing"] == {"PG": 2} and needs["open"] == 3
+    assert recruiting.has_room(needs, "C")
+    recruiting.sign(needs, "C", rec_cfg)
+    assert not recruiting.has_room(needs, "C") and recruiting.has_room(needs, "PG")
+    recruiting.sign(needs, "PG", rec_cfg)
+    recruiting.sign(needs, "PG", rec_cfg)
+    assert not needs["missing"] and needs["open"] == 0
+
+
+def test_assistants_pick_for_need_without_piling_up(rec_cfg):
+    players = [{"position": p, "ratings": {"a": 60.0}} for p in ["PG"] + ["SG"] * 2 + ["SF"] * 2 + ["PF"] * 2 + ["C"] * 4]
+    needs = recruiting.team_needs(players, 13, rec_cfg["position_targets"], rec_cfg["position_minimums"])
+    board = [(5.0, 0.9, "PG", "pg1"), (4.9, 0.9, "PG", "pg2"), (6.0, 0.9, "C", "c1"), (4.8, 0.9, "SG", "sg1")]
+    assert [c[3] for c in recruiting.pick_for_need(board, needs, 2, rec_cfg)] == ["pg1", "sg1"]
+
+
+def test_pool_positions_follow_the_mix(rec_cfg):
+    pool = recruiting.generate_pool(1500, "2030", PlayerGenerator(seed=3), rec_cfg, ["TX"])
+    for position, share in rec_cfg["position_mix"].items():
+        assert sum(r["position"] == position for r in pool) / 1500 == pytest.approx(share, abs=0.04)
+
+
+def test_fill_positions(settings):
+    from basketball_sim.simulation.league.cbb_rosters import fill_positions
+    heights = {"SG": 76, "SF": 78, "C": 84}
+    roster = {"players": [{"id": f"{p}{i}", "position": p, "measurables": {"height_in": h, "weight_lb": 200}}
+                          for p, h in heights.items() for i in range(4)]}
+    minimums = settings["recruiting"]["position_minimums"]
+    assert fill_positions(roster, minimums) == 4
+    counts = [p["position"] for p in roster["players"]]
+    assert all(counts.count(p) >= 2 for p in ("PG", "SG", "SF", "PF", "C"))
+    assert fill_positions(roster, minimums) == 0

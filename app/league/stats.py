@@ -2,7 +2,7 @@
 import pandas as pd
 import streamlit as st
 
-from app.common import highlight_you
+from app.common import hides_ratings, highlight_you, show_columns
 
 
 def page_stats(c):
@@ -25,7 +25,7 @@ def page_stats(c):
         if not players.empty:
             mine = players[players["team"] == c.team_id].sort_values(["MPG", "PPG"], ascending=False)
             st.subheader("Per game")
-            st.dataframe(mine[per_game], hide_index=True, width="stretch")
+            st.dataframe(show_columns(c, mine, per_game), hide_index=True, width="stretch")
             st.subheader("Totals")
             st.dataframe(mine[totals], hide_index=True, width="stretch")
 
@@ -37,7 +37,8 @@ def page_stats(c):
                                   format_func=lambda x: x if x == "All" else confs[x]["short_name"])
             pos = f[1].multiselect("Position", ["PG", "SG", "SF", "PF", "C"])
             min_gp = f[2].number_input("Min games", 0, 60, max(1, round(0.6 * played)) if played else 0)
-            sort = f[3].selectbox("Sort by", ["PPG", "RPG", "APG", "SPG", "MPG", "TS_PCT", "3P_PCT", "ovr"])
+            sort = f[3].selectbox("Sort by", ["PPG", "RPG", "APG", "SPG", "MPG", "TS_PCT", "3P_PCT"]
+                                  + ([] if hides_ratings(c) else ["ovr"]))
             df = players[players["GP"] >= min_gp]
             if conf != "All":
                 df = df[df["conference"] == conf]
@@ -45,7 +46,7 @@ def page_stats(c):
                 df = df[df["position"].isin(pos)]
             df = df.assign(team=df["team"].map(c.team_name)).sort_values(sort, ascending=False)
             st.caption(f"{len(df)} players")
-            st.dataframe(df[["name", "team"] + per_game[1:]].head(300), hide_index=True, width="stretch", height=560)
+            st.dataframe(show_columns(c, df, ["name", "team"] + per_game[1:]).head(300), hide_index=True, width="stretch", height=560)
 
     with teams_tab:
         if c.season.games:
@@ -72,8 +73,11 @@ def page_stats(c):
         if not rows:
             st.info("The CSVs get a season's rows when it finishes. Use the other tabs for this season so far.")
         else:
-            df = pd.DataFrame(rows)
+            named = show_columns(c, pd.DataFrame(c.with_names(rows))).rename(
+                columns=lambda x: x.replace("NCAA_", f"{c.league_name}_"))
+            data = named.to_csv(index=False).encode("utf-8-sig")
             only_mine = st.checkbox("Only my program", value=True)
+            df = pd.DataFrame(rows)  # by id, which never changes
             if only_mine:
                 if "team" in df.columns:
                     df = df[df["team"] == c.team_id]
@@ -81,6 +85,6 @@ def page_stats(c):
                     df = df[df["teams"].str.contains(c.team_id, regex=False)]
                 elif "home" in df.columns:
                     df = df[(df["home"] == c.team_id) | (df["away"] == c.team_id)]
-            st.dataframe(df, hide_index=True, width="stretch")
-            st.download_button(f"Download {name}.csv", (c.root / "stats" / f"{name}.csv").read_bytes(),
+            st.dataframe(named.loc[df.index], hide_index=True, width="stretch")
+            st.download_button(f"Download {name}.csv", data,
                                file_name=f"{c.slug}_{name}.csv", mime="text/csv")

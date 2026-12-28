@@ -3,7 +3,7 @@ update program prestige, recruit, and write next season's rosters."""
 import copy
 
 from basketball_sim.entities.player import PlayerGenerator
-from basketball_sim.simulation.helpers import mean_rating, position_for_height
+from basketball_sim.simulation.helpers import mean_rating, pick_position, position_for_height
 from basketball_sim.simulation.league.tiers import team_tiers, tier_value
 from basketball_sim.simulation.recruiting import recruiting, transfer_portal
 
@@ -116,14 +116,17 @@ def run_offseason(season, next_season_id, next_membership, prestige, settings, r
 
 
 def begin_offseason(season, next_season_id, next_membership, prestige, settings, rng,
-                    pool=None, early_commits=None, stay=None):
+                    pool=None, early_commits=None, stay=None, leave=None, grow=None, lists=None, user=None):
     """Phase 1: stats, departures, development, portal entries, recruit pool.
     Returns a state dict; a user can inspect state["pool"] / state["entrants"] and make
     offers before finish_offseason runs the recruiting decisions.
     pool / early_commits: the recruits and {recruit id: team id} commitments from
     in-season recruiting (coach mode). Committed recruits join their team right away and
     only the rest go on the board. Without them a new pool is generated here.
-    stay: {player id: multiplier} on a player's chance to leave early or transfer (NIL deals)."""
+    stay: {player id: multiplier} on a player's chance to leave early or transfer (NIL deals).
+    leave: {player id: chance} to go pro, instead of early_entry_prob (the draft in coach mode).
+    lists: {recruit id: schools he considered during the season}. user: the user's team.
+    grow: function (player, team id, rng) that develops a returning player, instead of develop."""
     stay = stay or {}
     off_cfg = settings["offseason"]
     rec_cfg = settings["recruiting"]
@@ -160,9 +163,10 @@ def begin_offseason(season, next_season_id, next_membership, prestige, settings,
             ovr = round(mean_rating(p["ratings"]), 1)
             p["eligibility_remaining"] = p.get("eligibility_remaining", 1) - 1
             if p["eligibility_remaining"] <= 0:
-                graduated.append({"id": p["id"], "name": name, "team": t, "ovr": ovr})
+                graduated.append({"id": p["id"], "name": name, "team": t, "ovr": ovr, "class": p["class"]})
                 continue
-            if rng.random() < early_entry_prob(p, off_cfg) * stay.get(p["id"], 1.0):
+            pro = early_entry_prob(p, off_cfg) if leave is None else leave.get(p["id"], 0.0)
+            if rng.random() < pro * stay.get(p["id"], 1.0):
                 declared.append({"id": p["id"], "name": name, "team": t, "ovr": ovr, "class": p["class"]})
                 continue
             # Portal decision uses the class he just finished and last season's minutes
@@ -173,7 +177,10 @@ def begin_offseason(season, next_season_id, next_membership, prestige, settings,
                 prob, reason = transfer_portal.entry_probability(
                     p, mpg, rotation_avg, prestige.get(t, 50), portal_cfg)
                 enter = rng.random() < prob * stay.get(p["id"], 1.0)
-            develop(p, class_prog, off_cfg, rng)
+            if grow:
+                grow(p, t, rng)
+            else:
+                develop(p, class_prog, off_cfg, rng)
             p["class"] = NEXT_CLASS[p["class"]]
             if enter:
                 entrants.append(transfer_portal.mark_entrant(p, t, team_state, reason))
@@ -191,12 +198,14 @@ def begin_offseason(season, next_season_id, next_membership, prestige, settings,
     schools = {}
     for t, roster in rosters_next.items():
         schools[t] = {
+            "id": t,
             "prestige": new_prestige.get(t, 50),
             "state": teams_meta[t]["location"]["state"],
             "coach_recruiting": roster["coach"]["tendencies"].get("recruiting", 0.5),
             "tier": tiers_next.get(t),
             "tier_bonus": tier_value(settings, "recruiting_bonus", tiers_next.get(t)),
-            "needs": recruiting.team_needs(roster["players"], roster_size, rec_cfg["position_targets"]),
+            "needs": recruiting.team_needs(roster["players"], roster_size, rec_cfg["position_targets"],
+                                           rec_cfg.get("position_minimums")),
         }
     if pool is None:
         open_spots = sum(s["needs"]["open"] for s in schools.values())
@@ -207,7 +216,10 @@ def begin_offseason(season, next_season_id, next_membership, prestige, settings,
     # One board: high school recruits and portal players, best first
     uncommitted = [r for r in pool if r["id"] not in early_commits]
     board = sorted(uncommitted + entrants, key=lambda r: -recruiting.prospect_value(r))
+    considered = recruiting.find_lists(board, schools, rec_cfg, portal_cfg.get("playing_time_weight_multiplier", 1.0),
+                                       lists, user)
     return {
+        "lists": considered,
         "from_season": season.season, "next_season": next_season_id, "next_year": next_year,
         "teams_meta": teams_meta, "settings": settings, "gen": gen,
         "prestige_before": prestige, "prestige": new_prestige, "furthest": furthest,
@@ -217,12 +229,13 @@ def begin_offseason(season, next_season_id, next_membership, prestige, settings,
     }
 
 
-def finish_offseason(state, rng, offers=None, controlled=None, bonuses=None, extra_points=None):
+def finish_offseason(state, rng, offers=None, controlled=None, bonuses=None, extra_points=None, flexible=()):
     """Phase 2: recruits and transfers choose schools, walk-ons fill the rest.
     offers: {team id: set of prospect ids} made by user-controlled teams.
     controlled: team ids that only sign prospects they offered.
     bonuses: {prospect id: {team id: points}} from in-season recruiting work.
     extra_points: function (team id, prospect) -> points, e.g. NIL offers.
+    flexible: teams that may ignore the position minimums. Walk-ons still go where they are short.
     Returns (rosters_next, reports, new_prestige)."""
     settings = state["settings"]
     rec_cfg = settings["recruiting"]
@@ -237,7 +250,8 @@ def finish_offseason(state, rng, offers=None, controlled=None, bonuses=None, ext
     commits = recruiting.run_recruiting(
         board, schools, rec_cfg, rng,
         transfer_pt_multiplier=portal_cfg.get("playing_time_weight_multiplier", 1.0),
-        offers=offers, controlled=controlled, bonuses=bonuses, extra_points=extra_points)
+        offers=offers, controlled=controlled, bonuses=bonuses, extra_points=extra_points, flexible=flexible,
+        lists=state.get("lists"))
 
     by_id = {r["id"]: r for r in board}
     for rid, t in commits.items():
@@ -252,13 +266,15 @@ def finish_offseason(state, rng, offers=None, controlled=None, bonuses=None, ext
     for p in entrants:
         p.pop("portal", None)
 
-    # Walk-ons fill anything left
+    # Walk-ons fill anything left, first at the positions below their minimum
     walk_ons = {}
     for t, roster in rosters_next.items():
         k = 0
         while len(roster["players"]) < roster_size:
             k += 1
-            p = gen.create_college_player(rec_cfg["walk_on_talent"], "FR", spread=3.0)
+            positions = recruiting.count_positions(roster["players"], rec_cfg.get("position_minimums"))
+            position = next(iter(positions["missing"]), None) or pick_position(gen.rng, rec_cfg.get("position_mix"))
+            p = gen.create_college_player(rec_cfg["walk_on_talent"], "FR", spread=3.0, position=position)
             last, first = [x.strip() for x in p.name.split(",")]
             height = round(p.measurables["height"])
             wo = {

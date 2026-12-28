@@ -74,19 +74,19 @@ VOICES = {
 
 
 EXPERTS = [
-    {"id": "tillwell", "name": "Marv Tillwell", "outlet": "The Bracket Barn", "style": "Résumé first",
+    {"id": "tillwell", "name": "Albus Greyhame", "outlet": "The Bracket Barn", "style": "Résumé first",
      "bio": "Cares who you beat, not by how much.",
      "weights": {"results": 0.75, "record": 0.15, "victory": 0.10}, "noise": 0.05},
-    {"id": "quillfeather", "name": "Dana Quillfeather", "outlet": "Hoops Ledger", "style": "Pure numbers",
+    {"id": "quillfeather", "name": "Sheev Riddle", "outlet": "Hoops Ledger", "style": "Pure numbers",
      "bio": "Trusts the spreadsheet, and lately a recency adjustment.",
      "weights": {"power": 0.80, "form": 0.20}, "noise": 0.08},
-    {"id": "vandermolen", "name": "Chip Vandermolen", "outlet": "Heartland Sports Radio", "style": "Blue bloods",
+    {"id": "vandermolen", "name": "Meriadoc Kenobi", "outlet": "Heartland Sports Radio", "style": "Blue bloods",
      "bio": "Never met a famous program that didn't deserve a better seed.",
      "weights": {"victory": 0.45, "results": 0.25, "brand": 0.30}, "noise": 0.08},
-    {"id": "castellane", "name": "Priya Castellane", "outlet": "Full Court Weekly", "style": "Hot hand",
+    {"id": "castellane", "name": "Loe Junardi", "outlet": "Full Court Weekly", "style": "Hot hand",
      "bio": "It's about who's playing well right now.",
      "weights": {"form": 0.45, "victory": 0.40, "results": 0.15}, "noise": 0.05},
-    {"id": "pennywhistle", "name": "Gus Pennywhistle", "outlet": "The Cinderella Report", "style": "Little guys",
+    {"id": "pennywhistle", "name": "Ray Rilas", "outlet": "The Cinderella Report", "style": "Little guys",
      "bio": "Will always find room for a 27-win mid-major.",
      "weights": {"record": 0.40, "victory": 0.40, "results": 0.35, "brand": -0.15}, "noise": 0.08},
 ]

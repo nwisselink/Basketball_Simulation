@@ -9,6 +9,9 @@ data/cbb/
 ├── teams/
 │   ├── teams.json            # identity of all 365 D1 programs (never changes season to season)
 │   └── aliases.json          # every known spelling of each team -> team id
+├── league_names/
+│   ├── default.json          # made-up school, conference and league names, and colors (used by default)
+│   └── real.json             # the real ones in the same format; uploads are saved here too
 ├── conferences/
 │   └── conferences.json      # conference definitions and tournament format (no members)
 ├── rules/
@@ -26,6 +29,7 @@ data/cbb/
 │       ├── programs.json     # program prestige entering the season
 │       ├── recruiting.json   # (seasons after the first) recruit pool, commitments, class rankings
 │       ├── offseason.json    # (seasons after the first) graduates, early entries, prestige changes
+│       ├── draft.json        # (careers, seasons after the first) the NBA Draft before this season
 │       └── results/          # season_summary.json, games.json, player_stats.json, awards.json
 ├── templates/                # filled-in examples of the files still to be created
 └── schema/                   # JSON Schemas for validating the files above
@@ -37,6 +41,14 @@ data/cbb/
 2. **Conference membership belongs to a season.** Realignment happens every year, so `teams.json` has no conference field. To start a new season, copy `seasons/2025-26/` to `seasons/2026-27/` and edit its `conferences.json`.
 3. **Static config vs season data.** `rules/`, `conferences/`, `postseason/` and `teams/` change rarely. Everything under `seasons/` is that year's data.
 4. **Every file declares its format** in a `"schema"` field (for example `"cbb.roster/v1"`). Bump the version when the format changes.
+
+## School and conference names
+
+By default every school, conference and the league itself has a made-up name that resembles the real one. `league_names/default.json` holds them, with a mascot, abbreviation and two colors for each school. `league_names/real.json` has the real ones in the same format.
+
+Pick a file under **Team names** when starting a career, or in **Settings** at any time. Upload your own there too: download the default file, change the values, keep the ids. A file can leave teams out; those keep their default names. A career stores its names, so it doesn't need the file afterwards. Careers from before this existed keep the real names.
+
+Names are only for show. Ratings, prestige, rosters and schedules are stored under the team ids, which don't change, so the league is equally strong whatever it is called. The ids themselves (also in file names and in `player_id` and `game_id`) still resemble the real schools. The code is `simulation/league/names.py`. Batch sims use `--names real`.
 
 ## Aliases
 
@@ -69,11 +81,11 @@ python scripts/run_season.py --start 2027-28 --seasons 3     # continue from a s
 
 Between seasons the offseason runs:
 1. **Stats:** each player's season line is added to `stats_history` in his roster entry.
-2. **Departures:** players whose eligibility runs out graduate. Sophomores and juniors rated above `early_entry_min_ovr` may leave early for the pros.
+2. **Departures:** players whose eligibility runs out graduate. Sophomores and juniors rated above `early_entry_min_ovr` may leave early for the pros (coach mode has an NBA Draft instead).
 3. **Development:** each returning player's ratings grow by `class_progression` for his class year, scaled by how far he is below his potential.
 4. **Transfer portal:** returning players may enter the portal. Everyone has a small base chance. Players who averaged under 12 minutes a game are much more likely to enter, and so are clearly-better-than-their-team players at low-prestige schools. Portal players join the high school recruits on one board ranked by talent. They can't return to the school they left, they weigh playing time more, and anyone left unsigned leaves D1.
 5. **Prestige:** each program's prestige (0–100) moves toward this season's result: national rank plus a bonus for how far it went in the NCAA Tournament.
-6. **Recruiting:** a pool of high school recruits is generated and ranked, then starred (top 25 = 5★, top 150 = 4★, top 700 = 3★). Recruits choose in rank order. Each recruit shortlists his top schools by prestige, home state or region, playing time, positional need and coach recruiting skill, then picks one with some randomness. Walk-ons fill any scholarships left open.
+6. **Recruiting:** a pool of high school recruits is generated and ranked, then starred (top 25 = 5★, top 150 = 4★, top 700 = 3★). Recruits choose in rank order. Each recruit considers 10 to 20 schools and picks one of them with some randomness. He weighs historical success (prestige), distance from home, playing time and positional need, and every recruit has his own priorities; coach recruiting skill, program size and plain taste count too (`recruiting.interest`, code in `basketball_sim/simulation/recruiting/interest.py`). Walk-ons fill any scholarships left open. Every program carries at least `position_minimums` players at each position (2 by default): it holds its last scholarships for the positions it is short at, and walk-ons go there first. `position_mix` sets how many recruits play each position.
 
 This writes into the **next** season's folder:
 - `rosters/`: returning players plus new signees.
@@ -101,7 +113,7 @@ Rerunning a season replaces its rows. A run that starts at season X first remove
 
 The next season's folder is created from the previous one with dates moved forward a year. If you've already written a `conferences.json` for that season (for example the real 2026-27 realignment), it is used as-is. Teams new to D1 get freshly generated rosters.
 
-Engine tuning is in `rules/sim_settings.json` (sections `engine`, `roster_generation`, `offseason`, `recruiting`, `transfer_portal`, `prestige`, `program_tiers`, `nonconference_scheduling`).
+Engine tuning is in `rules/sim_settings.json` (sections `engine`, `roster_generation`, `offseason`, `development`, `draft`, `recruiting`, `transfer_portal`, `prestige`, `program_tiers`, `nonconference_scheduling`).
 
 ### Computer ratings
 
@@ -130,6 +142,7 @@ Bigger tiers get:
 
 - `roster_talent_bonus`: rating points added when rosters are generated. This only affects newly generated rosters (`--regenerate-rosters`, or the dashboard's "Generate brand-new rosters").
 - `recruiting_bonus`: added to every recruit's and transfer's interest in the school, standing in for facilities, NIL and TV exposure.
+- `current_success` (in `roster_generation`): moves each team's starting players toward how good the program really is now, from the final adjusted margins in `teams/current_success.json` (75% 2025-26, 25% 2024-25, source: barttorvik.com). `weight` runs from 0 (only conference and luck) to 1 (only real results). It applies to newly generated rosters and to new careers starting in 2025-26, where the start screen has a slider for it. It doesn't change prestige, except that brand-new rosters set prestige from their talent.
 - `prestige_bonus` and `prestige_floor`: prestige drifts toward a higher target, and power programs never drop below 45.
 - Non-conference scheduling (`nonconference_scheduling`):
   - Power and high-major teams first play `marquee_games` against each other. These are early-season events, about 40% on neutral courts.
@@ -146,34 +159,56 @@ python -m streamlit run app/dashboard.py
 
 Choose a program, a career name and how much you want to manage:
 
-| Preset | Recruiting | NIL | Classes |
-|---|---|---|---|
-| Simple | assistants | off | next year's |
-| Standard | you | staff spends it | next year's |
-| Advanced | you | you | next year's and the two after it |
+| Preset | Recruiting | NIL | Classes | Player development |
+|---|---|---|---|---|
+| Simple | assistants | off | next year's | once a year |
+| Standard | you | staff spends it | next year's | detailed, staff runs training |
+| Advanced | you | you | next year's and the two after it | detailed, you run training |
 
 **Custom** mixes them, and **Settings** changes any of it mid-career. The dashboard then lets you:
 
 - **Home** shows your record, conference place, poll rank, SRS rank and prestige. Play your next game, one date for every team, or sim ahead. The postseason works the same way: next day, your next game, to Selection Sunday, or all of it.
 - **Live Game**: press **Coach next game** on Home to coach it yourself. Auto-play it, or step by possession, stoppage or half. Between plays you can change tempo, offense, defense and go-to player, make substitutions, call timeouts or foul on purpose. Tired players shoot and defend worse, an 8-0 run gives a team momentum until someone calls timeout, and the other coach adjusts too. You can close the career mid-game and come back. Tactics are tuned in the tables in `basketball_sim/engine/tactics.py`. Simmed games don't use any of this, so their results are unchanged.
 - **Roster & Strategy**: set each player's minutes (scaled to 200) and up to 5 starters, or go back to the automatic rotation. Pace and three-point emphasis sliders change how your team plays.
+- **Player Development**: how well every program develops players, and training (next section).
+- **NBA Draft**: projected picks during the season, with the chance that each underclassman leaves, then the results of every draft in your career (below).
 - **Schedule** lists every game, with a box score for each game you've played.
-- **Teams** opens any Division I program in its own colors: roster, schedule, team stats with national ranks, recruits, awards, and how you would do against it. Colors are in `teams/colors.json` (primary, secondary); edit any that look off.
+- **Teams** opens any Division I program in its own colors: roster, schedule, team stats with national ranks, recruits, awards, and how you would do against it. Colors come from the names file (`league_names/`).
 - **Standings** shows any conference.
 - **Top 25 & Brackets**: a preseason, weekly and final media poll of the country and of every conference; preseason picks for each conference's regular season and tournament, the Final Four and the title (made again when the real brackets come out); a projected NCAA bracket from each of five made-up experts; the consensus and bubble; and the three computer ratings. Early ballots lean on preseason expectations, which fade over the first 70% of the season (`PRESEASON_FADE` in `media.py`). Projections update weekly, then daily during conference tournaments. After Selection Sunday they freeze and are scored against the real field. The experts are defined in `basketball_sim/simulation/media/media.py`.
 - **Postseason** shows games by day, every conference tournament and the NCAA bracket, including games still to come.
 - **Stats** shows league leaders and this career's CSVs (filtered to your program, downloadable).
 - **Recruiting** runs all year. **Automatic recruiting** (a switch here and on the new-career screen) has your assistants do everything below.
-  - *During the season* next year's high school class is on the board. Split your weekly hours between targets. Hours count as an offer, raise interest and sharpen your scouting estimates. Rival programs recruit them too, and they commit week by week, the best ones mostly early. You can fill the scholarships of players who are running out of eligibility.
+  - *During the season* next year's high school class is on the board. Split your weekly hours between targets. Only recruits considering your program (each considers 10 to 20 schools) are on it. Hours count as an offer and raise interest. Rival programs recruit them too, and they commit week by week, the best ones mostly early. You can fill the scholarships of players who are running out of eligibility.
   - *In the offseason* you see who left early or entered the portal, and make offers (open scholarships + `recruiting.extra_offers`) to transfers and uncommitted recruits, then hold signing day. Walk-ons fill whatever is left.
-  - Difficulty knobs are in `recruiting.in_season` in `rules/sim_settings.json`: `weekly_hours` and `effort_max_bonus` for you, `ai_weekly_hours` and `rivals_per_recruit` for the competition, `scouting_error` for how foggy ratings are. A career keeps the settings it started with.
+  - Difficulty knobs are in `recruiting.in_season` in `rules/sim_settings.json`: `weekly_hours` and `effort_max_bonus` for you, `ai_weekly_hours` and `rivals_per_recruit` for the competition, `scouting` for the points. A career keeps the settings it started with.
+  - *Scouting*: overall and potential are hidden. Your scouts get points every week, more at bigger programs, and you spend them on the ratings you want to see. Transfers' overall is public. The code is `simulation/recruiting/scouts.py`.
   - *Later classes* (optional) are the ones arriving two and three years out. They share your weekly hours. Few recruits commit that early and verbals can back out, but most of the interest you build carries over. Players get new ratings and rankings every offseason, so an early find can bust or blow up. Tuned in `recruiting.in_season.future`.
-- **NIL** (optional): one budget a season, set by tier and prestige, pays for recruits, transfers and deals that keep your players from leaving. Rival programs pay too. Tuned in the `nil` section; the code is `basketball_sim/simulation/recruiting/nil.py`. Batch sims don't use it.
+- **Hide ratings on every team** (start screen and Settings): height, weight, class and stats replace overall, potential and every other rating on every page, for your own players too, and in CSV downloads. Scouting a recruit only tells whether his overall or potential is above or below the average of the recruits in his class with as many stars. Transfers have to be scouted too and are compared with the other transfers. NIL asking prices, draft projections and the automatic rotation still hint at who is good. It only changes what you see (`show_columns` in `app/common.py`).
+- **NIL** (optional): one budget a season, set by tier and prestige, pays for recruits, transfers and deals that keep your players from leaving. Rival programs pay too. When your staff spends the money you can still set any recruit's offer yourself, and they work around it. Tuned in the `nil` section; the code is `basketball_sim/simulation/recruiting/nil.py`. Batch sims don't use it.
 - **Awards**: this season's winners, the national races so far, preseason awards, and your program's awards over the years.
 - **Analytics Lab** studies your possessions, lineups and matchups (next section).
 - **History** shows every finished season plus your program's all-time and year-by-year record.
 
 A career lives in `careers/<name>/`, with its own `seasons/`, `stats/` and `history.json`, so it never touches the batch-sim data above. The whole career is saved to `career.pkl` after every action, and **Load career** picks it back up. AI programs play as in `run_season.py`, but they also recruit during the season (`season_recruiting.py`); batch sims still do all recruiting in the offseason. The code is `basketball_sim/simulation/career/`.
+
+### Player development
+
+Every program has a development rating from 0 to 100 (`simulation/recruiting/development.py`). 50 is average, and a program at 85 gets about 40% more growth out of a player than that. Bigger programs have a small edge, but there are good and bad ones at every level. Ratings drift every offseason, and draft picks help. They count in every career; batch sims don't use them.
+
+With **simple** development everybody improves once, in the offseason. **Detailed** development is an option in Settings:
+
+- 40% of a year's growth comes in weekly practice during the season, more for players who play. The rest is over the summer.
+- **Training programs** (Shooting, Finishing, Playmaking, Perimeter defense, Inside defense, Conditioning, Balanced) move growth toward some ratings without adding any. The staff picks one by player type; you can change it.
+- **Extra time** for up to three players: 40% more growth, taken from everybody else's.
+- **Practice intensity**: hard practice adds 25% to growth during the season and costs 0.6 points per game, light practice does the opposite.
+- Players have a work ethic, and their potential can rise or fall over the summer.
+
+Growth adds up to about the same as with the simple version. The numbers are in the `development` section of `sim_settings.json`.
+
+### NBA Draft
+
+In coach mode the offseason starts with a 60-pick draft (`simulation/recruiting/draft.py`). Scouts rank every player by talent, upside, youth, size, scoring and awards. The higher an underclassman is projected, the likelier he leaves, freshmen included, and NIL deals can keep him. Players out of eligibility are always in it. Some who leave early go undrafted. The NBA itself isn't simulated, so the draft order is random every year. Tuned in the `draft` section; each draft is saved as `draft.json` in the next season's folder. Batch sims keep the older, simpler early entry rule.
 
 ## Game engines
 
@@ -199,12 +234,12 @@ Set your plan under Playbook in Roster & Strategy and change it during a live ga
 
 The **Gameplan** page (not for the simple engine) sets up one opponent: your own playbook, tempo, shots and go-to player for those games, and instructions for each of their players. A plan is used in every game against that team this season, simmed or coached, and can be changed during a live game.
 
-- **Attention**: Double (at most two players), Deny, Tight (off the three-point line) or Sag off. Each has a price, so it only pays on the right player: doubling a true star saves about 2 points per 100 possessions, sagging off a good shooter costs more than 1.
+- **Attention**: Double (at most two players), Deny, Tight (off the three-point line) or Sag off. Each has a price, so it only pays on the right player: doubling a true star is worth about half a point per game, but doubling the top scorer of a balanced team costs up to a point, and so does sagging off a good shooter.
 - **His pick and roll**: your coverage when he has the ball, whatever the team rule is.
-- **Guarded by**: your defender on him whenever both are on the floor.
+- **Guarded by**: your defender on him whenever both are on the floor (man and press defenses). Compared with the man he would have had by size, a better defender keeps the ball away from him and makes his shots harder, a worse one the opposite, and it counts most on their best scorer: your best against your worst defender on him is almost a point per game. Somebody more than 3 inches shorter loses much of his value.
 - **Attack a defender**: your offense goes at whoever he guards.
 
-**Ask the assistants** writes a plan from the scouting report (`simulation/coaching/scouting.py`). Their plans are worth about a point per game. How much other programs plan depends on the CPU difficulty (below). The effects are in `ATTENTION` and `COUNTERS` in `engine/schemes.py`.
+**Ask the assistants** writes a plan from the scouting report (`simulation/coaching/scouting.py`). It has a play for their defense, a defense for their play and instructions for their players, and is worth about a point per game on average, more in some matchups and nothing in others. Mistakes cost more than good choices gain: a plan with everything wrong costs about 5. How much other programs plan depends on the CPU difficulty (below). The effects are in `ATTENTION`, `ASSIGNED` and `COUNTERS` in `engine/schemes.py`.
 
 ## Analytics Lab
 
@@ -214,7 +249,7 @@ python -m streamlit run app/analytics_lab.py
 
 It runs on its own or as a page of the dashboard, on three kinds of dynasty: the career you have open, another saved career (any careers folder, including one from another copy of the game; it is only read), or a dynasty file exported from the lab.
 
-- **Possessions**: how possessions end and what each ending is worth, shooting by distance, second chances and who finishes.
+- **Possessions**: how possessions end, points per attempt for every kind of shot (misses the team rebounded included), shooting by distance, second chances and who finishes.
 - **Floor maps** (advanced engine only): heat maps of the ball, the players and the defenders, a map of who passes to whom, where passes are caught and who throws them away. Filter by lineup, offensive set and defense, on both sides of the ball.
 - **Advanced stats**: four factors, player rates (usage, true shooting, assist, rebound and steal rates, game score), adjusted plus-minus, clutch play, expected wins, and deserved scores with the shooting luck taken out.
 - **Playbook** (intermediate and advanced engines): individual defenders, how your gameplans did, best passing connections, points per possession by play, defense and pick coverage, plays against defenses, a shot chart, shot quality against shot making, passes and tired legs, for your offense and your defense.
@@ -234,10 +269,11 @@ which is how the game played before.
 |---|---|---|---|---|
 | Easy | none | none | 0 | 0 |
 | Medium | only for the best players | none | 0 | 0 |
-| Hard | full | at the half | +2 | +25% |
+| Hard | also a play for your defense | at the half | +2 | +25% |
 | Extremely hard | full, knows your saved plan, picks a defense for it | half and media timeouts | +5 | +60% |
 
-The gameplans alone are worth about 0.4, 0.9 and 2 points a game. The simple engine has no gameplans, but power, recruiting and
+The gameplans alone are worth about 0.6, 0.8 and 1.6 points a game, and Extremely hard gets closer to 3 against a team that saved a plan of its own,
+because it knows it. The simple engine has no gameplans, but power, recruiting and
 the changes in live games work there too.
 
 - **Team power** is points per game on top of the players, applied to every shot in both engines (`Game.edge`).

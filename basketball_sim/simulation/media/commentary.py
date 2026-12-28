@@ -442,3 +442,42 @@ def write_preseason(career):
         champs.setdefault(p["champion"], []).append(next(e["name"] for e in EXPERTS if e["id"] == eid))
     add("title", "Who wins it all?", "; ".join(f"{names[t]['name']} ({_list(who)})" for t, who in champs.items()) + ".", *champs)
     _publish(media, {"date": season.season_cfg["start_date"], "title": "Preseason", "items": items, "quotes": []})
+
+
+def write_draft(career, entry, declared):
+    """The morning after the NBA Draft. entry: {"year", "picks"}. declared: underclassmen who left."""
+    picks, items = entry["picks"], []
+
+    def school(t):
+        return career.team_name(t).removeprefix("The ")
+
+    def add(kind, headline, text, *teams):
+        items.append({"kind": kind, "headline": headline, "text": text, "teams": list(teams)})
+
+    if picks:
+        first = picks[0]
+        rest = _list([f"{p['name']} ({school(p['team'])})" for p in picks[1:5]])
+        add("draft", f"{first['name']} goes No. 1", f"The {first['nba_team']} take the {school(first['team'])} {first['position']}. "
+            f"Next off the board: {rest}.", *dict.fromkeys(p["team"] for p in picks[:5]))
+    me = career.team_id
+    mine = [p for p in picks if p["team"] == me]
+    if mine:
+        add("you", f"{len(mine)} drafted from {school(me)}", "; ".join(
+            f"{p['name']} went {ordinal(p['pick'])} to the {p['nba_team']}" for p in mine) + ".", me)
+    counts = {}
+    for p in picks:
+        counts[p["team"]] = counts.get(p["team"], 0) + 1
+    most = max(counts, key=counts.get, default=None)
+    if most and counts[most] > 1:
+        add("draft", f"{school(most)} leads with {counts[most]} picks", f"Players from {len(counts)} schools heard their names.", most)
+    surprise = max((p for p in picks if p["projected"] > p["pick"]), key=lambda p: p["projected"] - p["pick"], default=None)
+    if surprise and surprise["projected"] - surprise["pick"] >= 6:
+        add("draft", f"{surprise['name']} climbs to {ordinal(surprise['pick'])}", f"Scouts had the {school(surprise['team'])} {surprise['position']} "
+            f"going around {ordinal(surprise['projected'])}.", surprise["team"])
+    unlucky = [d for d in declared if not d.get("pick")]
+    if unlucky:
+        best = max(unlucky, key=lambda d: d["ovr"])
+        add("draft", f"{len(unlucky)} who left early go undrafted" if len(unlucky) > 1 else "One who left early goes undrafted",
+            f"{best['name']} of {school(best['team'])} is among those still looking for a job." if len(unlucky) > 1 else
+            f"{best['name']} of {school(best['team'])} is still looking for a job.", best["team"])
+    _publish(career.media, {"date": f"{entry['year']}-06-25", "title": f"{entry['year']} NBA Draft", "items": items, "quotes": []})

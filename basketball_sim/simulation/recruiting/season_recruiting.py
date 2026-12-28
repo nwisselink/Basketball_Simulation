@@ -5,23 +5,26 @@ recruits, and each recruit commits in their own week (some wait for the offseaso
 
 User      splits weekly_hours between up to max_targets recruits. Being on the target
           list is a scholarship offer. The plan repeats every week until it is changed.
-Rivals    each recruit has about rivals_per_recruit AI programs in pursuit, picked from
-          the ones that rate the recruit good enough to take (see _reach). They recruit
-          every week too, some harder than others.
-Choosing  recruiting.school_score (prestige, distance, playing time, ...) + the work put
-          in (diminishing returns) + how the team's season is going + luck.
-Scouting  a recruit's true ratings are hidden. Estimates get tighter with hours spent.
+Lists     each recruit considers 10 to 20 schools (interest.py), out of the ones that rate him good
+          enough to take (see _reach). Only they can sign him.
+Rivals    the AI programs on his list recruit him every week too. About rivals_per_recruit of
+          them, the ones he likes best, go hard after him.
+Choosing  how much he likes the school + the work put in (diminishing returns) + how the team's
+          season is going + luck.
+Scouting  a recruit's ratings are hidden until the user's scouts look into him (scouts.py).
 
 A program can only take as many commitments as it has players running out of
 eligibility. Scholarships opened by early entry and the transfer portal are filled in
-the offseason, together with the recruits who are still available.
+the offseason, together with the recruits who are still available. The last scholarships are
+held for positions below their minimum (recruiting.has_room); a user who recruits without the
+assistants can fill them any way they like.
 
 Later classes (optional): years_out=1 or 2 is the class that arrives one or two years after
 next year's. They work the same way with these differences:
     spots      scholarships of the players whose eligibility ends just before that class arrives
     effort     your weekly hours are shared by all classes; rivals mostly work the next class
     decisions  few commit this early (verbals), and those may still back out
-    scouting   estimates are rougher, and players keep growing or stall: every offseason the
+    scouting   players keep growing or stall: every offseason the
                class gets new ratings and a new ranking. Part of the hours spent carry over.
 
 Tuning: sim_settings.json -> recruiting.in_season (and in_season.future).
@@ -32,7 +35,8 @@ from basketball_sim.entities.player import PlayerGenerator
 from basketball_sim.simulation.coaching.difficulty import recruiting_effort, recruiting_points
 from basketball_sim.simulation.helpers import mean_rating
 from basketball_sim.simulation.league.tiers import team_tiers, tier_value
-from basketball_sim.simulation.recruiting import recruiting
+from basketball_sim.simulation.recruiting import interest, recruiting
+from basketball_sim.simulation.recruiting.scouts import OVR, POTENTIAL, Scouts
 
 
 def gumbel(rng):
@@ -48,9 +52,10 @@ class SeasonRecruiting:
     boost = None  # {team id: how hard the difficulty settings make it recruit}, see difficulty.py
 
     def __init__(self, season, prestige, settings, user_team, next_year, total_weeks, rng,
-                 years_out=0, week=0, carry=None, news=None, boost=None):
+                 years_out=0, week=0, carry=None, news=None, boost=None, auto=False, scouts=None):
         """next_year: the year the class arrives. years_out: 0 for next year's class.
-        carry: the same class's SeasonRecruiting from last season. news: list shared by all classes."""
+        carry: the same class's SeasonRecruiting from last season. news: list shared by all classes.
+        auto: the assistants recruit for the user. scouts: the user's Scouts, shared by all classes."""
         self.cfg = settings["recruiting"]
         self.ic = self.cfg["in_season"]
         self.fc = self.ic.get("future") or {}
@@ -67,34 +72,33 @@ class SeasonRecruiting:
         self.nil_budget = 0.0   # what the staff may spend on this class
         self.nil_offers = {}    # recruit id -> offer still on the table
         self.nil_deals = {}     # recruit id -> what he signed for
-        self.auto = False
+        self.nil_fixed = {}     # recruit id -> offer the user set himself while the staff does the rest
+        self.auto = auto
         self.plan = {}          # recruit id -> user hours per week
         self.invested = {}      # recruit id -> user hours so far
         self.commits = {}       # recruit id -> team id
         self.commit_week = {}
         self.news = [] if news is None else news  # oldest first
 
+        self.scouts = scouts or Scouts(team_tiers(season.membership, settings).get(user_team), self.ic["scouting"])
+
         self.schools = self._schools(season, prestige, settings)
         self.pool = self._carry_pool(carry, season, next_year) if carry else self._pool(season, next_year)
         self.by_id = {r["id"]: r for r in self.pool}
         self.typical_value = self._typical_values()
         self.reach = self._reach()
-        self.user_base = {r["id"]: recruiting.school_score(r, self.schools[user_team], self.cfg)
-                          for r in self.pool}
-        self.rivals = {r["id"]: self._find_rivals(r) for r in self.pool}
+        self.lists, self.rivals, self.user_base = {}, {}, {}  # by recruit id, see _open_list
+        for r in self.pool:
+            self._open_list(r, carry.lists.get(r["id"], ()) if carry else ())
         self.decision_week = {r["id"]: self._pick_decision_week(r) for r in self.pool}
-        s = self.scouting_error = self.ic["scouting_error"] * (1 + years_out * self.fc.get("extra_scouting_error", 0))
-        self.scouting_bias = {r["id"]: tuple(max(-2 * s, min(2 * s, rng.gauss(0, s))) for _ in range(2))
-                              for r in self.pool}
         if carry:
             self._carry_over(carry)
 
     def __setstate__(self, state):
         """Saves from before later classes and NIL."""
         self.__dict__.update({"fc": {}, "years_out": 0, "class_year": None, "siblings": [], "nil": None,
-                              "nil_auto": True, "nil_budget": 0.0, "nil_offers": {}, "nil_deals": {}})
+                              "nil_auto": True, "nil_budget": 0.0, "nil_offers": {}, "nil_deals": {}, "nil_fixed": {}, "scouts": None})
         self.__dict__.update(state)
-        self.__dict__.setdefault("scouting_error", self.ic["scouting_error"])
 
     # -----------------------
     # Setup
@@ -107,13 +111,15 @@ class SeasonRecruiting:
             coach = roster.setdefault("coach", {}).setdefault("tendencies", {})
             coach.setdefault("recruiting", round(min(1.0, max(0.0, self.rng.gauss(0.5, 0.15))), 2))
             staying = [p for p in roster["players"] if p.get("eligibility_remaining", 1) > 1 + self.years_out]
-            needs = recruiting.team_needs(staying, size, self.cfg["position_targets"])
+            needs = recruiting.team_needs(staying, size, self.cfg["position_targets"],
+                                          self.cfg.get("position_minimums"))
             if self.years_out:  # classes in between take the other scholarships
                 needs["open"] = sum(1 for p in roster["players"]
                                     if p.get("eligibility_remaining", 1) == 1 + self.years_out)
                 needs["ninth_man"] = recruiting.team_needs(
                     roster["players"], size, self.cfg["position_targets"])["ninth_man"]
             out[t] = {
+                "id": t,
                 "prestige": prestige.get(t, 50),
                 "state": season.teams_meta[t]["location"]["state"],
                 "coach_recruiting": coach["recruiting"],
@@ -122,6 +128,42 @@ class SeasonRecruiting:
                 "spots": needs["open"],
             }
         return out
+
+    def upgrade_interest(self, scouts):
+        """Saves from before recruits had lists and ratings were hidden. Work already done counts."""
+        self.scouts = scouts
+        if "lists" in self.__dict__:
+            return
+        for t, school in self.schools.items():
+            school["id"] = t
+        self.lists, self.user_base = {}, {}
+        self.typical_value = self._typical_values()
+        self.reach = self._reach()
+        for r in self.pool:
+            pid = r["id"]
+            if pid in self.commits:
+                self.lists[pid] = [self.commits[pid]]
+                continue
+            mine = [self.user_team] if pid in self.plan or self.invested.get(pid) else []
+            self._open_list(r, mine, full_too=True)  # as if it were made before the season
+            if self.invested.get(pid, 0) >= 30:
+                scouts.known.setdefault(pid, set()).update((OVR, POTENTIAL))
+
+    def count_positions(self, season):
+        """Saves from before the position minimums."""
+        for t, school in self.schools.items():
+            if "positions" not in school["needs"]:
+                players = [p for p in season.rosters[t]["players"] if p.get("eligibility_remaining", 1) > 1 + self.years_out]
+                players += [self.by_id[pid] for pid, team in self.commits.items() if team == t]
+                school["needs"].update(recruiting.count_positions(players, self.cfg.get("position_minimums")))
+
+    def _takes(self, team, position):
+        """Does this program have a scholarship for this position? Later classes don't hold any,
+        because the classes in between change what a team needs."""
+        needs = self.schools[team]["needs"]
+        if self.years_out or (team == self.user_team and not self.auto):
+            return needs["open"] > 0
+        return recruiting.has_room(needs, position)
 
     def _pool_size(self):
         openings = sum(s["spots"] for s in self.schools.values())
@@ -166,7 +208,6 @@ class SeasonRecruiting:
             pid = r["id"]
             if pid not in carry.by_id:
                 continue
-            self.scouting_bias[pid] = carry.scouting_bias[pid]
             if carry.invested.get(pid):
                 self.invested[pid] = round(keep * carry.invested[pid], 1)
             for t, v in self.rivals[pid].items():
@@ -178,7 +219,7 @@ class SeasonRecruiting:
             if team is None:
                 continue
             backs_out = self.rng.random() < self.fc["decommit_rate"]
-            if team not in self.schools or self.schools[team]["needs"]["open"] <= 0 or backs_out:
+            if team not in self.schools or not self._takes(team, r["position"]) or backs_out:
                 if team == self.user_team or r["recruiting"]["rank"] <= 25:
                     self._report(r, team, "decommit")
                 continue
@@ -190,12 +231,14 @@ class SeasonRecruiting:
     def _reach(self):
         """Lowest-ranked recruit each AI program wants. Programs are lined up by pull, and
         each looks a bit past the point where the programs ahead of it have filled up."""
-        w = self.cfg["interest_weights"]["prestige"]
-        pull = {t: w * s["prestige"] / 100 + s["tier_bonus"] + self._boost_points(t) for t, s in self.schools.items()}
+        w = self.cfg["interest"]
+        pull = {t: w["history"] * s["prestige"] / 100 + w["program_size"] * s["tier_bonus"] + self._boost_points(t) for t, s in self.schools.items()}
         reach, taken = {}, 0
         for t in sorted(pull, key=lambda t: -pull[t]):
             taken += self.schools[t]["spots"]
             reach[t] = self.ic["reach_base"] + taken * self.ic["reach_factor"]
+            if t == self.user_team:
+                reach[t] *= self.ic["user_reach"]
             if t == self.user_team:  # talent level a program like the user's usually signs
                 self.level = self.typical_value[self.pool[min(taken, len(self.pool)) - 1]["id"]]
         return reach
@@ -207,6 +250,8 @@ class SeasonRecruiting:
         for i, r in enumerate(self.pool):
             window = values[max(0, i - 25):i + 26]
             out[r["id"]] = sum(window) / len(window)
+        gaps = [(r.get("potential") or 0) - mean_rating(r["ratings"]) for r in self.pool]
+        self.typical_gap = sum(gaps) / len(gaps)  # how much better than now a recruit usually can get
         return out
 
     def _pick_decision_week(self, r):
@@ -223,22 +268,30 @@ class SeasonRecruiting:
         middle = first + (last - first) * (r["recruiting"]["rank"] / len(self.pool)) ** 0.6
         return max(first, min(last, round(self.rng.gauss(middle, self.ic["decision_week_spread"]))))
 
-    def _find_rivals(self, r):
-        """{team id: {"base", "hours" (per week), "invested"}} for the AI programs after him."""
-        rank = r["recruiting"]["rank"]
-        scored = [(recruiting.school_score(r, s, self.cfg) + self.rng.gauss(0, 0.3) + self._boost_points(t), t)
-                  for t, s in self.schools.items()
-                  if t != self.user_team and s["needs"]["open"] > 0 and rank <= self.reach[t]]
-        scored.sort(reverse=True)
-        out = {}
-        for base, t in scored[:self.ic["rivals_per_recruit"]]:
-            hours = self.ic["ai_weekly_hours"] * self.rng.uniform(0.3, 1.7)
-            hours *= 0.5 + self.schools[t]["coach_recruiting"]
+    def _open_list(self, r, keep=(), full_too=False):
+        """Decide which schools he considers, and which of them work how hard on him.
+        keep: schools that are on the list anyway. full_too: also schools without a scholarship left."""
+        pid, rank, old = r["id"], r["recruiting"]["rank"], self.rivals.get(r["id"], {})
+        score = interest.scorer(r, self.cfg)
+        self.user_base.setdefault(pid, score(self.schools[self.user_team]))
+        scores = {t: self.user_base[pid] if t == self.user_team else score(s) for t, s in self.schools.items()
+                  if t in keep or (rank <= self.reach[t] and (full_too or t == self.user_team or self._takes(t, r["position"])))}
+        wanted = {t: s + self._boost_points(t) for t, s in scores.items()}
+        self.lists[pid] = interest.shortlist(r, wanted, self.cfg, keep)
+        rivals = sorted((t for t in self.lists[pid] if t != self.user_team), key=lambda t: -wanted[t])
+        self.rivals[pid] = {}
+        for i, t in enumerate(rivals):  # {team id: {"base", "hours" (per week), "invested"}}
+            hours = self.ic["ai_weekly_hours"] * self.rng.uniform(0.3, 1.7) * (0.5 + self.schools[t]["coach_recruiting"])
+            if i >= self.ic["rivals_per_recruit"]:
+                hours *= 0.3
             if self.years_out:
                 hours *= self.fc["ai_hours_factor"]
-            out[t] = {"base": base - self._boost_points(t), "hours": hours,
-                      "invested": hours * self.week * recruiting_effort((self.boost or {}).get(t, 0))}
-        return out
+            self.rivals[pid][t] = old.get(t) or {
+                "base": scores[t], "hours": hours,
+                "invested": hours * self.week * recruiting_effort((self.boost or {}).get(t, 0))}
+
+    def considers_user(self, pid):
+        return self.user_team in self.lists.get(pid, ())
 
     # -----------------------
     # Scores
@@ -256,16 +309,20 @@ class SeasonRecruiting:
         """{team id: score} for rivals that still have a scholarship."""
         r = self.by_id[pid]
         return {t: v["base"] + self._boost_points(t) + self.effort_bonus(v["invested"]) + (self.nil.rival_points(t, r) if self.nil else 0.0)
-                for t, v in self.rivals[pid].items() if self.schools[t]["needs"]["open"] > 0}
+                for t, v in self.rivals[pid].items() if self._takes(t, r["position"])}
 
     def interest(self, pid):
         """(label, rank) of the user's program among the schools after this recruit."""
+        if not self.considers_user(pid):
+            return "Not interested", None
         mine = self.user_score(pid)
         rank = 1 + sum(1 for s in self.rival_scores(pid).values() if s > mine)
         return recruiting.interest_label(rank, self.cfg), rank
 
     def win_probability(self, pid, extra_hours=0.0):
         """Chance he picks the user's program, given everyone's work so far."""
+        if not self.considers_user(pid):
+            return 0.0
         temp = self.cfg["decision_randomness"]
         mine = self.user_score(pid, extra_hours)
         return 1 / (1 + sum(math.exp((s - mine) / temp) for s in self.rival_scores(pid).values()))
@@ -286,21 +343,22 @@ class SeasonRecruiting:
     # Scouting
     # -----------------------
     def scouting_report(self, pid):
-        """(overall estimate, potential estimate, margin of error). Exact once fully scouted."""
-        r = self.by_id[pid]
-        fog = max(0.0, 1 - self.invested.get(pid, 0.0) / self.ic["scouting_hours"])
-        ovr = mean_rating(r["ratings"])
-        bias_ovr, bias_pot = self.scouting_bias[pid]
-        ovr_est = ovr + bias_ovr * fog
-        pot_est = max(ovr_est, (r.get("potential") or ovr) + bias_pot * fog)
-        return round(ovr_est, 1), round(min(99.0, pot_est), 1), round(2 * self.scouting_error * fog, 1)
+        """(overall, potential), None for what the scouts haven't uncovered."""
+        return self.scouts.report(self.by_id[pid])
 
     def estimated_value(self, pid):
-        """recruiting.prospect_value as the user's staff sees it: before much scouting they
-        mostly go by the ranking, so one lucky first look doesn't fool them."""
-        ovr, pot, error = self.scouting_report(pid)
-        doubt = 0.8 * error / (2 * self.scouting_error) if error else 0.0
-        return (1 - doubt) * (0.6 * ovr + 0.4 * pot) + doubt * self.typical_value[pid]
+        """recruiting.prospect_value as the user's staff sees it: by his ranking until he is scouted."""
+        ovr, pot = self.scouting_report(pid)
+        if ovr is None:
+            return self.typical_value[pid]
+        return 0.6 * ovr + 0.4 * (ovr + self.typical_gap if pot is None else pot)
+
+    def auto_scout(self, limit=15):
+        """The assistants spend the points on the recruits they like best for the team."""
+        for _, _, _, pid in recruiting.pick_for_need(self._candidates(), self._my_needs, limit, self.cfg):
+            for what in (OVR, POTENTIAL):
+                if self.scouts.points >= self.scouts.cost(what) and self.estimated_value(pid) > self._floor():
+                    self.scouts.scout([(self.by_id[pid], what)])
 
     # -----------------------
     # The user's plan
@@ -339,6 +397,9 @@ class SeasonRecruiting:
         gone = [full_name(self.by_id[pid]) for pid in plan if pid in self.commits]
         if gone:
             raise ValueError(f"Already committed: {', '.join(gone[:5])}")
+        cold = [full_name(self.by_id[pid]) for pid in plan if not self.considers_user(pid)]
+        if cold:
+            raise ValueError(f"Not considering your program: {', '.join(cold[:5])}")
         if len(plan) > self.max_targets:
             raise ValueError(f"At most {self.max_targets} targets at a time (you have {len(plan)}).")
         if any(h > self.ic["max_hours_per_recruit"] for h in plan.values()):
@@ -349,6 +410,7 @@ class SeasonRecruiting:
                              + (f" ({self.hours_elsewhere:.0f} go to other classes)." if self.hours_elsewhere else "."))
         self.plan = plan
         self.nil_offers = {pid: a for pid, a in self.nil_offers.items() if pid in plan}
+        self.nil_fixed = {pid: a for pid, a in self.nil_fixed.items() if pid in plan}
         self.staff_nil()
 
     def release(self, pid):
@@ -356,47 +418,67 @@ class SeasonRecruiting:
         if not self.years_out or self.commits.get(pid) != self.user_team:
             raise ValueError("Only verbal commitments from later classes can be dropped.")
         del self.commits[pid], self.commit_week[pid]
-        group = recruiting.position_group(self.by_id[pid]["position"])
-        need = self.schools[self.user_team]["needs"]
-        need["open"] += 1
-        need["groups"][group] -= 1
-        need["short"][group] = need["groups"][group] < self.cfg["position_targets"][group]
+        recruiting.sign(self.schools[self.user_team]["needs"], self.by_id[pid]["position"], self.cfg, -1)
 
     def staff_nil(self):
-        """The staff's NIL offers for the recruits on the plan."""
+        """The staff's NIL offers for the recruits on the plan. Offers the user set stay as they are."""
         if self.nil and self.nil_auto:
-            targets = [self.by_id[pid] for pid in self.plan]
-            self.nil_offers = self.nil.spread(targets, self.nil_budget - sum(self.nil_deals.values()), self.spots)
+            fixed = {pid: a for pid, a in self.nil_fixed.items() if pid in self.plan}
+            targets = [self.by_id[pid] for pid in self.plan if pid not in fixed]
+            left = self.nil_budget - sum(self.nil_deals.values()) - sum(fixed.values())
+            self.nil_offers = {**self.nil.spread(targets, left, self.spots - len(fixed)), **fixed}
+
+    @property
+    def _my_needs(self):
+        return self.schools[self.user_team]["needs"]
+
+    def _floor(self):
+        """The least the assistants settle for. They start out picky and get realistic."""
+        walk_on, patience = self.cfg["walk_on_talent"], 0.8 * (1 - self.week / self.total_weeks)
+        return walk_on + patience * max(0.0, self.level - walk_on)
+
+    @property
+    def _target_hours(self):
+        n = min(self.ic["max_targets"], self.ic["auto_targets"])
+        return min(self.ic["max_hours_per_recruit"], self.ic["weekly_hours"] // n)
+
+    def _candidates(self):
+        """[(worth, chance to sign, position, recruit id)] of the recruits the assistants could go after."""
+        out, floor, hours = [], self._floor(), self._target_hours
+        for r in self.tracked:
+            pid = r["id"]
+            if pid in self.commits or not self.considers_user(pid):
+                continue
+            if not self.years_out and not recruiting.has_room(self._my_needs, r["position"]):
+                continue
+            gain = max(0.0, self.estimated_value(pid) - floor)
+            if not self.years_out and self.stage(pid) == "Wide open":  # the ones about to decide come first
+                gain *= 0.4
+            if pid in self.plan:  # finish what they started
+                gain *= 1.3
+            if gain:
+                chance = self.win_probability(pid, 4 * hours)
+                out.append((chance * gain, chance, r["position"], pid))
+        return out
 
     def auto_plan(self):
         """What the assistants would do: go hard after the best few recruits who are close to
-        a decision and might really come. They start out picky and settle as the season
-        goes on. They know no more than the user sees."""
+        a decision, might really come and play where the team is thin. They know no more than the
+        user sees. Recruits the user made an NIL offer himself always stay on the plan."""
         # When the staff runs everything, the nearest class comes first and later ones get the rest
         elsewhere = (sum(sum(s.plan.values()) for s in self.siblings if s.years_out < self.years_out)
                      if self.auto else self.hours_elsewhere)
         left = self.ic["weekly_hours"] - elsewhere
         if not self.spots or left < 1:
             return {}
-        n = min(self.ic["max_targets"], self.ic["auto_targets"])
-        hours = min(self.ic["max_hours_per_recruit"], self.ic["weekly_hours"] // n)
-        walk_on, short = self.cfg["walk_on_talent"], self.schools[self.user_team]["needs"]["short"]
-        patience = 0.8 * (1 - self.week / self.total_weeks)
-        floor = walk_on + patience * max(0.0, self.level - walk_on)
-        scored = []
-        for r in self.tracked:
-            pid = r["id"]
-            if pid in self.commits or (not self.years_out and self.stage(pid) == "Wide open"):
-                continue
-            gain = max(0.0, self.estimated_value(pid) - floor)
-            if short[recruiting.position_group(r["position"])]:
-                gain *= 1.1
-            if pid in self.plan:  # finish what they started
-                gain *= 1.3
-            scored.append((self.win_probability(pid, 4 * hours) * gain, pid))
-        scored.sort(reverse=True)
-        n = min(n, max(1, int(left // hours)))
-        return {pid: min(hours, left) for score, pid in scored[:n] if score > 0}
+        fixed = [pid for pid in self.nil_fixed if pid in self.by_id and pid not in self.commits]
+        hours = self._target_hours
+        n = max(1, min(self.ic["auto_targets"], int(left // hours)))
+        if len(fixed) >= n:
+            return {pid: min(hours, left / len(fixed)) for pid in fixed}
+        others = [c for c in self._candidates() if c[3] not in fixed]
+        picks = fixed + [c[3] for c in recruiting.pick_for_need(others, self._my_needs, n - len(fixed), self.cfg)]
+        return {pid: min(hours, left) for pid in picks}
 
     # -----------------------
     # Time
@@ -407,7 +489,10 @@ class SeasonRecruiting:
             self._run_week(win_pct or {})
 
     def _run_week(self, win_pct):
+        if not self.years_out:  # one budget for all classes
+            self.scouts.add_weeks()
         if self.auto:
+            self.auto_scout()
             self.plan = self.auto_plan()
         self.staff_nil()
         self.week += 1
@@ -430,12 +515,10 @@ class SeasonRecruiting:
     def _decide(self, r, win_pct):
         pid = r["id"]
         if len(self.rival_scores(pid)) < 3:  # most of his suitors are full: others step in
-            old = self.rivals[pid]
-            self.rivals[pid] = {**self._find_rivals(r), **{t: v for t, v in old.items()
-                                                          if self.schools[t]["needs"]["open"] > 0}}
+            self._open_list(r, [t for t in self.lists[pid] if t == self.user_team or self._takes(t, r["position"])])
         scores = self.rival_scores(pid)
         targeted = pid in self.plan
-        if targeted and self.spots:
+        if targeted and self._takes(self.user_team, r["position"]):
             scores[self.user_team] = self.user_score(pid)
         if not scores:
             self.decision_week[pid] = None
@@ -454,13 +537,11 @@ class SeasonRecruiting:
         self.commits[pid] = team
         self.commit_week[pid] = self.week
         self.plan.pop(pid, None)
+        self.nil_fixed.pop(pid, None)
         offer = self.nil_offers.pop(pid, None)
         if offer and team == self.user_team:
             self.nil_deals[pid] = offer
-        need, group = self.schools[team]["needs"], recruiting.position_group(r["position"])
-        need["open"] -= 1
-        need["groups"][group] += 1
-        need["short"][group] = need["groups"][group] < self.cfg["position_targets"][group]
+        recruiting.sign(self.schools[team]["needs"], r["position"], self.cfg)
 
     def _report(self, r, team, kind):
         """kind: signed (with the user), lost (a target went elsewhere), other or decommit."""

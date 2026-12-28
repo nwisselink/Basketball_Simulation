@@ -1,28 +1,18 @@
 """High school recruiting: generate a recruit pool, then let each recruit choose a school.
 
-Recruits decide in rank order (best first), so the top programs fill their
-scholarships with the top players. Each recruit scores every school that still
-has an open scholarship, keeps a shortlist of his top schools (his "offers"),
-then picks among the shortlist with random noise (a softmax choice):
+Recruits decide in rank order (best first). Each one only considers 10 to 20 schools
+(interest.py says which ones and how much he likes them). Of those that still have an open
+scholarship he keeps his top few (his "offers"), then picks among them with random noise
+(a softmax choice). If every school he considered is full, he opens up to the others.
 
-    prestige       program prestige (0-100), the main driver
-    home_state     school is in the recruit's home state
-    home_region    school is in the same part of the country
-    playing_time   recruit is better than the school's 9th man
-    position_need  school is short at the recruit's position group
+Every program keeps enough open scholarships to reach position_minimums (has_room), so it
+turns down a fourth center while it still needs a point guard.
     coach          head coach's recruiting skill
 """
 import math
-from basketball_sim.simulation.helpers import mean_rating, position_for_height
 
-
-REGIONS = {
-    "Northeast": "CT ME MA NH RI VT NJ NY PA",
-    "Midwest": "IL IN MI OH WI IA KS MN MO NE ND SD",
-    "South": "DE DC FL GA MD NC SC VA WV AL KY MS TN AR LA OK TX",
-    "West": "AZ CO ID MT NV NM UT WY AK CA HI OR WA",
-}
-STATE_REGION = {s: r for r, states in REGIONS.items() for s in states.split()}
+from basketball_sim.simulation.helpers import POSITIONS, mean_rating, missing_positions, pick_position, position_for_height
+from basketball_sim.simulation.recruiting.interest import scorer, shortlist
 
 
 def position_group(pos):
@@ -48,7 +38,7 @@ def generate_pool(size, year, gen, cfg, home_states):
     raw = []
     for _ in range(size):
         talent = rng.gauss(cfg["talent_mean"], cfg["talent_std"])
-        p = gen.create_college_player(talent, "FR", spread=2.0)
+        p = gen.create_college_player(talent, "FR", spread=2.0, position=pick_position(rng, cfg.get("position_mix")))
         raw.append(p)
     # Scouts rank on a blend of current ability and potential. ranking_noise (optional)
     # makes them miss sometimes, so a player's ranking doesn't give away how good he is.
@@ -84,7 +74,8 @@ def generate_pool(size, year, gen, cfg, home_states):
     return pool
 
 
-def team_needs(roster_players, roster_size, targets):
+def team_needs(roster_players, roster_size, targets, minimums=None):
+    """targets: {group: players wanted}. minimums: {position: fewest players}."""
     groups = {"G": 0, "F": 0, "C": 0}
     for p in roster_players:
         groups[position_group(p["position"])] += 1
@@ -95,27 +86,65 @@ def team_needs(roster_players, roster_size, targets):
         "groups": groups,
         "short": {g: groups[g] < targets[g] for g in groups},
         "ninth_man": ninth,
+        **count_positions(roster_players, minimums),
     }
 
 
+def count_positions(players, minimums):
+    """The part of the needs that is about single positions."""
+    positions = {p: 0 for p in POSITIONS}
+    for p in players:
+        positions[p["position"]] += 1
+    return {"positions": positions, "missing": missing_positions(positions, minimums)}
+
+
+def has_room(needs, position):
+    """Is there a scholarship for this position, after holding some for the positions below their minimum?"""
+    missing = needs.get("missing") or {}
+    return needs["open"] > 0 and (position in missing or needs["open"] > sum(missing.values()))
+
+
+def sign(needs, position, cfg, n=1):
+    """Update a school's needs for a signee (n=-1: he is gone again)."""
+    group = position_group(position)
+    needs["open"] -= n
+    needs["groups"][group] += n
+    needs["short"][group] = needs["groups"][group] < cfg["position_targets"][group]
+    if "positions" in needs:
+        needs["positions"][position] += n
+        needs["missing"] = missing_positions(needs["positions"], cfg.get("position_minimums"))
+
+
+def pick_for_need(candidates, needs, n, cfg):
+    """The n recruits the assistants go after. candidates: [(worth, chance to sign, position, id)].
+    Worth counts for more at positions of need. Each pick fills part of the need, so they
+    don't chase four point guards for one opening."""
+    weight, minimums = cfg["assistant_need"], cfg["position_minimums"]
+    counts, groups = dict(needs["positions"]), dict(needs["groups"])
+
+    def value(c):
+        worth, _, position, _ = c
+        short = minimums[position] - counts[position]
+        if short > 0:
+            return worth * (1 + (weight["minimum"] - 1) * min(1.0, short))
+        if short <= -2:
+            return worth * weight["crowded"]
+        group = position_group(position)
+        return worth * (weight["thin"] if groups[group] < cfg["position_targets"][group] else 1.0)
+
+    left, picks = [c for c in candidates if c[0] > 0], []
+    while left and len(picks) < n:
+        best = max(left, key=lambda c: (value(c), c[3]))
+        left.remove(best)
+        picks.append(best)
+        counts[best[2]] += best[1]
+        groups[position_group(best[2])] += best[1]
+    return picks
+
+
 def school_score(prospect, school, cfg, transfer_pt_multiplier=1.0):
-    """Deterministic interest of a prospect in one school (no noise, no offer bonus)."""
-    w = cfg["interest_weights"]
-    origin = prospect["portal"]["from"] if prospect.get("portal") else None
-    pt_weight = w["playing_time"] * (transfer_pt_multiplier if origin else 1.0)
-    home = prospect["recruiting"]["hometown"]
-    need = school["needs"]
-    score = w["prestige"] * school["prestige"] / 100
-    if school["state"] == home:
-        score += w["home_state"]
-    elif STATE_REGION.get(school["state"]) == STATE_REGION.get(home):
-        score += w["home_region"]
-    score += pt_weight * max(-1.0, min(1.0, (mean_rating(prospect["ratings"]) - need["ninth_man"]) / 10))
-    if need["short"][position_group(prospect["position"])]:
-        score += w["position_need"]
-    score += w["coach_recruiting"] * (school["coach_recruiting"] - 0.5)
-    score += school.get("tier_bonus", 0.0)  # facilities, NIL, TV exposure of bigger programs
-    return score
+    """How much a prospect likes one school (no luck, no offer bonus)."""
+    return scorer(prospect, cfg, transfer_pt_multiplier)(school)
 
 
 def interest_label(rank, cfg):
@@ -126,20 +155,21 @@ def interest_label(rank, cfg):
     return "In the mix" if rank <= cfg.get("shortlist_size", 6) else "Long shot"
 
 
-def interest_rank(prospect, schools, team, cfg, transfer_pt_multiplier=1.0, offered=True):
-    """Where `team` ranks in a prospect's list of open schools (1 = his favorite).
-    offered: include the offer bonus for `team`."""
-    origin = prospect["portal"]["from"] if prospect.get("portal") else None
-    bonus = cfg.get("offer_bonus", 0.0) if offered else 0.0
-    mine = school_score(prospect, schools[team], cfg, transfer_pt_multiplier) + bonus
-    better = sum(1 for t, s in schools.items()
-                 if t not in (team, origin) and s["needs"]["open"] > 0
-                 and school_score(prospect, s, cfg, transfer_pt_multiplier) > mine)
-    return better + 1
+def find_lists(board, schools, cfg, transfer_pt_multiplier=1.0, keep=None, always=None):
+    """{prospect id: the schools he considers}, out of the ones with a scholarship for him.
+    keep: {prospect id: schools that are on his list anyway}, e.g. from the season.
+    always: a team (the user's) that recruits can consider with or without a scholarship."""
+    out = {}
+    for r in board:
+        origin = r["portal"]["from"] if r.get("portal") else None
+        score = scorer(r, cfg, transfer_pt_multiplier)
+        scores = {t: score(s) for t, s in schools.items() if t != origin and (t == always or has_room(s["needs"], r["position"]))}
+        out[r["id"]] = shortlist(r, scores, cfg, (keep or {}).get(r["id"], ()))
+    return out
 
 
 def run_recruiting(pool, schools, cfg, rng, transfer_pt_multiplier=1.0, offers=None, controlled=None,
-                   bonuses=None, extra_points=None):
+                   bonuses=None, extra_points=None, flexible=(), lists=None):
     """
     pool: prospects in board order. A prospect with a "portal" key is a transfer:
     he skips the school he left and weighs playing time by transfer_pt_multiplier.
@@ -150,11 +180,12 @@ def run_recruiting(pool, schools, cfg, rng, transfer_pt_multiplier=1.0, offers=N
     bonuses: {prospect id: {team id: points}} added to a school's score, for the
     recruiting work done during the season (see season_recruiting).
     extra_points: function (team id, prospect) -> points, e.g. NIL offers.
+    flexible: teams that may ignore the position minimums (a user who recruits himself).
+    lists: {prospect id: the teams he considers}, see find_lists. None: every team.
     Mutates needs as players sign. Returns {prospect id: team id or None}.
     """
     temp = cfg["decision_randomness"]
     shortlist = cfg.get("shortlist_size", 6)
-    targets = cfg["position_targets"]
     offers = {t: set(ids) for t, ids in (offers or {}).items()}
     controlled = set(controlled or ())
     bonus = cfg.get("offer_bonus", 0.0)
@@ -164,15 +195,19 @@ def run_recruiting(pool, schools, cfg, rng, transfer_pt_multiplier=1.0, offers=N
         origin = r["portal"]["from"] if r.get("portal") else None
         offered_by = {t for t, ids in offers.items() if r["id"] in ids}
         open_schools = [t for t, s in schools.items()
-                        if s["needs"]["open"] > 0 and t != origin
+                        if (s["needs"]["open"] > 0 if t in flexible else has_room(s["needs"], r["position"]))
+                        and t != origin
                         and (t not in controlled or t in offered_by)]
+        if lists is not None:  # when all of them are full he opens up to everyone
+            considered = set(lists.get(r["id"], ())) | offered_by
+            open_schools = [t for t in open_schools if t in considered] or open_schools
         if not open_schools:
             commits[r["id"]] = None
             continue
-        group = position_group(r["position"])
+        score_of = scorer(r, cfg, transfer_pt_multiplier)
         extra = (bonuses or {}).get(r["id"], {})
 
-        scored = sorted(((school_score(r, schools[t], cfg, transfer_pt_multiplier) + extra.get(t, 0.0)
+        scored = sorted(((score_of(schools[t]) + extra.get(t, 0.0)
                           + (extra_points(t, r) if extra_points else 0.0)
                           + (bonus if t in offered_by else 0.0), t) for t in open_schools), reverse=True)
         candidates = scored[:shortlist] + [x for x in scored[shortlist:] if x[1] in offered_by]
@@ -185,10 +220,7 @@ def run_recruiting(pool, schools, cfg, rng, transfer_pt_multiplier=1.0, offers=N
                 best, best_score = t, score
 
         commits[r["id"]] = best
-        need = schools[best]["needs"]
-        need["open"] -= 1
-        need["groups"][group] += 1
-        need["short"][group] = need["groups"][group] < targets[group]
+        sign(schools[best]["needs"], r["position"], cfg)
     return commits
 
 

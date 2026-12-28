@@ -22,8 +22,8 @@ from types import SimpleNamespace
 
 from basketball_sim.engine.game_engine import Game
 from basketball_sim.engine.schemes import (
-    ACTIONS, ATTACK, ATTENTION, CALLED, CHOICES, COUNTERS, COVERAGES, DEFENSES, FEATURED, LIKE_SIZE, MISMATCH, PLAYS,
-    SWITCHED, check_players, team_scheme,
+    ACTIONS, ASSIGNED, ATTACK, ATTENTION, CALLED, CHOICES, COUNTERS, COVERAGES, DEFENSES, FEATURED, LIKE_SIZE, MISMATCH, PLAYS,
+    SWITCHED, check_players, holds, scoring, team_scheme,
 )
 from basketball_sim.engine.tactics import LIVE
 
@@ -69,6 +69,7 @@ class Five:
         self.passing, self.speed, self.boards = avg("passing"), avg("speed"), avg("rebounding")
         self.perimeter, self.interior = avg("perimeter_defense"), avg("interior_defense")
         self.rim = .5 * self.interior + .5 * max(p.ratings["interior_defense"] for p in self.players)
+        self.scoring = sum(scoring(p) for p in self.players) / n
         # spots 0-4 even when somebody is missing
         self.spots = [round(i * 4 / max(1, n - 1)) for i in range(n)]
 
@@ -199,10 +200,10 @@ class IntermediateGame(Game):
 
         # The gameplan: extra attention, assigned defenders, and a defender the offense goes at
         plans = rules.get("players") if guarded else None
-        eyes, starts, usage, screens = {}, None, None, None
+        eyes, starts, usage, screens, gains = {}, None, None, None, {}
         if plans:
             if man:
-                self._assign(guards, plans)
+                gains = self._assign(guards, plans)
             for p in off.players:
                 special = ATTENTION[plans.get(p.id, {}).get("attention", "Normal")]
                 if "usage" in special:
@@ -210,6 +211,11 @@ class IntermediateGame(Game):
             if eyes:
                 starts = {p.id: e.get("starts", 1.0) for p, e in eyes.items()}
                 usage = {p.id: e["usage"] for p, e in eyes.items()}
+        if gains:  # a stopper keeps the ball away from him, a weak defender invites it
+            starts, usage = dict(starts or {}), dict(usage or {})
+            for p, gain in gains.items():
+                less = math.exp(-ASSIGNED["usage"] * gain)
+                starts[p.id], usage[p.id] = starts.get(p.id, 1.0) * less, usage.get(p.id, 1.0) * less
         target = None
         if man and tactics.get("attack") is not None:
             target = next((p for p, d in guards.items() if d.id == tactics["attack"]), None)
@@ -236,6 +242,7 @@ class IntermediateGame(Game):
                         a.measurables["height"] - b.measurables["height"]) <= LIKE_SIZE):
                     coverage, cover = "Switch", SWITCHED
                     guards[handler], guards[screener] = b, a
+                    gains = {p: x for p, x in gains.items() if p not in (handler, screener)}  # they left their men
                 else:
                     coverage = rules["coverage"] if special in ("Team rule", "Switch") else special
                     cover = COVERAGES[coverage]
@@ -260,7 +267,9 @@ class IntermediateGame(Game):
                 w *= .5 + .5 * spread
             if handler in eyes and action in ("drive", "pullup"):
                 w *= eyes[handler]["usage"]
-            elif action == "cut" and eyes:
+            if handler in gains and action in ("drive", "pullup"):
+                w *= math.exp(-ASSIGNED["usage"] * gains[handler])
+            if action == "cut" and eyes:
                 w *= max(e.get("cut", 1.0) for e in eyes.values())
             actions.append(action)
             weights.append(w)
@@ -311,6 +320,9 @@ class IntermediateGame(Game):
                 space += e.get("open", 0.0) + e.get("outside" if outside else "inside", 0.0)
             else:  # the help came from somewhere, most of all when he had the ball
                 space += e.get("others", 0.0) * (1.4 if p is handler else .8)
+        if shooter in gains:
+            threat = 1 + (scoring(shooter) - off.scoring) / ASSIGNED["threat"]
+            space -= ASSIGNED["open"] * gains[shooter] * max(0.0, min(3.0, threat))
         space += TUNING["tired_defender"] * max(0.0, guard.fatigue)
         feet = rng.gammavariate(4.0, max(.8, space) / 4)
         self._shot(t, x, y, feet)
@@ -426,7 +438,9 @@ class IntermediateGame(Game):
 
     @staticmethod
     def _assign(guards, plans):
-        """Put the chosen defenders on their men. Whoever had him takes the other man."""
+        """Put the chosen defenders on their men. Whoever had him takes the other man. Returns
+        {scorer: how much better his new defender is}, below 0 when he is worse."""
+        by_size = dict(guards)
         on_floor = {d.id: p for p, d in guards.items()}
         for p in list(guards):
             wanted = plans.get(p.id, {}).get("defender")
@@ -434,6 +448,8 @@ class IntermediateGame(Game):
                 other = on_floor[wanted]
                 guards[p], guards[other] = guards[other], guards[p]
                 on_floor[guards[p].id], on_floor[guards[other].id] = p, other
+        most = ASSIGNED["most"]
+        return {p: max(-most, min(most, holds(d, p) - holds(by_size[p], p))) for p, d in guards.items() if d is not by_size[p]}
 
     def _spot(self, zone, spec):
         """Distance, and x (sideline to sideline) and y (toward half court), in feet from the rim."""

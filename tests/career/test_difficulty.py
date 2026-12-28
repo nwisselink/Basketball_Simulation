@@ -113,7 +113,7 @@ def test_the_other_bench_adjusts(engine, team_factory, rules):
 def test_recruiting_slider_moves_every_rival(isolated_data):
     c = start(level="Easy")
     rec = c.recruits
-    pid = next(p for p in rec.rivals if len(rec.rival_scores(p)) >= 3)
+    pid = c.season_recruit_rows(limit=1)[0]["id"]
     before, chance = rec.rival_scores(pid), rec.win_probability(pid)
     c.set_opponents(recruiting=100)
     after = c.recruits.rival_scores(pid)

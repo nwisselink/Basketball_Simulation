@@ -90,7 +90,7 @@ def generator():
 def _build_data_dir(root):
     """Copy static CBB data into root and add a small 72-team season."""
     real = REAL_DATA
-    for sub in ("teams", "conferences", "rules", "postseason", "schema"):
+    for sub in ("teams", "league_names", "conferences", "rules", "postseason", "schema"):
         shutil.copytree(real / sub, root / sub)
     shutil.copy(real / "names.json", root / "names.json")
 

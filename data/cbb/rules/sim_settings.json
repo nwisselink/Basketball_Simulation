@@ -29,6 +29,15 @@
       "GR": 2
     },
     "team_talent_std": 1.5,
+    "current_success": {
+      "_doc": "Starting rosters follow how good each program really is right now (teams/current_success.json). weight: 0 = only conference and luck, 1 = only real results. season_weights: newest season first. margin_per_rating: real points per 100 possessions that one rating point on the roster is worth.",
+      "weight": 0.85,
+      "season_weights": [
+        0.75,
+        0.25
+      ],
+      "margin_per_rating": 3.8
+    },
     "player_talent_std": 5.0,
     "rotation_minutes": [
       34,
@@ -76,6 +85,59 @@
       "GR": 0.5
     }
   },
+  "development": {
+    "_doc": "Coach mode: how well programs develop players, and the optional detailed training. See simulation/recruiting/development.py. program_effect: growth added at a rating of 100 (and lost at 0). growth: detailed training compared with the simple version, to make up for smaller steps. most: the most overall points a player can gain at the pace of his summer, per year. season_share: of a year's growth, the rest is over the summer.",
+    "spread": 15,
+    "tier_edge": {
+      "power": 5,
+      "high_major": 2,
+      "mid_major": 0,
+      "low_major": -3
+    },
+    "program_effect": 0.6,
+    "program_potential": 1.0,
+    "potential_noise": 1.5,
+    "growth": 1.13,
+    "most": 8.0,
+    "season_share": 0.4,
+    "priority_bonus": 0.4,
+    "fade": 0.08,
+    "drift": 4.0,
+    "draft_credit": {
+      "1": 1.5,
+      "2": 0.6
+    },
+    "draft_credit_max": 3.0
+  },
+  "draft": {
+    "_doc": "Coach mode: the NBA Draft. leave: [last projected pick, chance that an underclassman leaves]. See simulation/recruiting/draft.py.",
+    "leave": [
+      [5, 0.95],
+      [14, 0.85],
+      [30, 0.6],
+      [45, 0.3],
+      [60, 0.15],
+      [90, 0.04]
+    ],
+    "class_pull": {
+      "FR": 0.85,
+      "SO": 1.0,
+      "JR": 1.1,
+      "SR": 1.1
+    },
+    "youth": {
+      "FR": 3.0,
+      "SO": 1.5,
+      "JR": 0.0,
+      "SR": -1.5,
+      "GR": -2.5
+    },
+    "size": 0.1,
+    "points": 0.08,
+    "honors": 1.0,
+    "scout_noise": 1.0,
+    "night_noise": 0.8
+  },
   "recruiting": {
     "pool_surplus": 0.15,
     "talent_mean": 59.0,
@@ -92,13 +154,21 @@
       "2": 5,
       "walk_on": 0
     },
-    "interest_weights": {
-      "prestige": 3.0,
-      "home_state": 1.0,
-      "home_region": 0.4,
-      "playing_time": 0.8,
-      "position_need": 0.5,
-      "coach_recruiting": 1.0
+    "interest": {
+      "_doc": "What recruits look for (recruiting/interest.py). history: prestige. program_size: times the recruiting_bonus of the tier. taste: liking a school for no reason. priority_spread: how different recruits' priorities are. list_size: fewest and most schools a recruit considers. list_noise: how surprising the list is.",
+      "history": 2.8,
+      "location": 1.6,
+      "playing_time": 0.9,
+      "position_need": 0.6,
+      "coach_recruiting": 0.8,
+      "program_size": 0.7,
+      "taste": 0.6,
+      "priority_spread": 0.6,
+      "list_size": [
+        10,
+        20
+      ],
+      "list_noise": 0.6
     },
     "decision_randomness": 0.6,
     "position_targets": {
@@ -106,12 +176,33 @@
       "F": 5,
       "C": 3
     },
+    "position_minimums": {
+      "_doc": "Fewest players a program carries at each position. The last open scholarships are held for positions below it. Keep the sum below roster_size.",
+      "PG": 2,
+      "SG": 2,
+      "SF": 2,
+      "PF": 2,
+      "C": 2
+    },
+    "position_mix": {
+      "PG": 0.19,
+      "SG": 0.2,
+      "SF": 0.21,
+      "PF": 0.2,
+      "C": 0.2
+    },
+    "assistant_need": {
+      "_doc": "How much more (or less) the assistants want a recruit: at a position below its minimum, in a thin group (position_targets), or at a position already two past its minimum.",
+      "minimum": 2.5,
+      "thin": 1.2,
+      "crowded": 0.6
+    },
     "walk_on_talent": 52.0,
     "shortlist_size": 6,
     "offer_bonus": 0.6,
     "extra_offers": 4,
     "in_season": {
-      "_doc": "Coach mode: recruiting during the season (season_recruiting.py). Raise ai_weekly_hours or lower weekly_hours to make it harder.",
+      "_doc": "Coach mode: recruiting during the season (season_recruiting.py). Raise ai_weekly_hours or lower weekly_hours to make it harder. user_reach: how far below its level recruits still consider the user's program.",
       "weekly_hours": 50,
       "max_hours_per_recruit": 20,
       "max_targets": 12,
@@ -128,8 +219,20 @@
       "reach_base": 100,
       "reach_factor": 1.6,
       "ranking_noise": 2.0,
-      "scouting_error": 3.0,
-      "scouting_hours": 30,
+      "user_reach": 3.0,
+      "scouting": {
+        "_doc": "Points to uncover a recruit's overall or potential, by program tier. You start a season with start_weeks of them and get offseason_weeks more in the spring.",
+        "weekly_points": {
+          "power": 20,
+          "high_major": 15,
+          "mid_major": 11,
+          "low_major": 8
+        },
+        "start_weeks": 4,
+        "offseason_weeks": 4,
+        "ovr_cost": 2,
+        "potential_cost": 3
+      },
       "future": {
         "_doc": "Recruiting classes 2 and 3 years out (optional). early_commit_rate: share of a class that commits this season, by years beyond next year's class.",
         "tracked": 600,
@@ -139,7 +242,6 @@
           "2": 0.04
         },
         "ai_hours_factor": 0.35,
-        "extra_scouting_error": 0.4,
         "hours_carried": 0.7,
         "growth_std": 1.8,
         "decommit_rate": 0.15,

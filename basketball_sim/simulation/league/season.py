@@ -11,12 +11,14 @@ from basketball_sim.engine.game_engine import Game
 from basketball_sim.engine.intermediate import IntermediateGame
 from basketball_sim.entities import data_loader as dl
 from basketball_sim.simulation.league import cbb_rosters
+from basketball_sim.simulation.league import names as league_names
 from basketball_sim.simulation.league.schedule import build_schedule
 from basketball_sim.simulation.league.tiers import conference_tier, team_tiers
 from basketball_sim.simulation.league.tournament import (
     advance, build_bracket, conference_round_names, seed_ncaa_field,
 )
 from basketball_sim.simulation.media import awards, ratings
+from basketball_sim.simulation.league.success import apply_current_success
 
 # Conference tournaments end this many days before conference_tournaments_end, by tier.
 CONF_FINAL_DAYS_EARLY = {"power": 0, "high_major": 0, "mid_major": 1, "low_major": 2}
@@ -50,13 +52,18 @@ ENGINES = {"simple": (Game, True), "mid_mine": (IntermediateGame, False), "mid_a
 class CBBSeason:
     gameplans = None  # {team: {opponent: gameplan}} for the engines with plays, see scouting.py
     opponents = None  # difficulty.Opponents in a career: how good and how well prepared the computer's teams are
+    practice = None  # {team: points per game} from hard or light practice in a career
     day_lines = None  # the best stat line of every team in the latest day's games, for the media
     keep_logs = False  # log every game for the Analytics Lab (careers), into day_logs until the career saves
     day_logs = None  # [league_log.row]
+    league_name = "NCAA"  # for saves from before it could be changed, see names.py
     engine_mode = None  # one of ENGINES, or None for the settings file ("engine": {"model": ...})
 
-    def __init__(self, season="2025-26", seed=None, regenerate_rosters=False, log=print, root=None):
-        """root: folder with its own seasons/ (a career save). Default data/cbb."""
+    def __init__(self, season="2025-26", seed=None, regenerate_rosters=False, log=print, root=None, current_success=None,
+                 names=None):
+        """names: what everybody is called, from names.load() (None: the default names).
+        current_success: 0 to 1, how much new rosters follow real results (None: settings file).
+        root: folder with its own seasons/ (a career save). Default data/cbb."""
         self.season = season
         self.root = root
         self.seed = seed
@@ -71,6 +78,7 @@ class CBBSeason:
         if unknown:
             raise ValueError(f"{season}/conferences.json has team ids missing from teams.json: {sorted(unknown)}")
         self.teams_meta = {t: all_teams[t] for t in all_teams if t in in_season}
+        league_names.apply(self, names or league_names.load())
         self.season_cfg = dl.load_cbb_season(season, root)
         self.rules = dl.load_cbb_rules()
         self.settings = dl.load_cbb_settings()
@@ -78,7 +86,7 @@ class CBBSeason:
         self.team_conf = {t: c for c, m in self.membership.items() for t in m}
         self.season_dir = dl.cbb_season_dir(season, root)
 
-        self.rosters = self._rosters(regenerate_rosters)
+        self.rosters = self._rosters(regenerate_rosters, current_success)
         cfg = self.settings["roster_generation"]
         self.teams = {tid: cbb_rosters.build_team(self.teams_meta[tid], self.rosters[tid], self.rules, cfg)
                       for tid in self.teams_meta}
@@ -121,7 +129,7 @@ class CBBSeason:
     # -----------------------
     # Setup
     # -----------------------
-    def _rosters(self, regenerate):
+    def _rosters(self, regenerate, current_success=None):
         roster_dir = self.season_dir / "rosters"
         ids = list(self.teams_meta)
         rosters = {} if regenerate else cbb_rosters.load_existing(roster_dir, ids)
@@ -135,8 +143,10 @@ class CBBSeason:
                 self.season, self.settings["roster_generation"], seed=self.rng.random(),
                 settings=self.settings,
             )
-            cbb_rosters.save_rosters(new, roster_dir, self.membership)
             rosters.update(new)
+            apply_current_success(rosters, dl.load_current_success(), self.settings["roster_generation"],
+                                  current_success, only=new)
+            cbb_rosters.save_rosters(new, roster_dir, self.membership)
         return rosters
 
     # -----------------------
@@ -157,8 +167,9 @@ class CBBSeason:
         return plan
 
     def edge(self, home, away):
-        """Points the home team gets from the difficulty settings."""
-        return self.opponents.power(home) - self.opponents.power(away) if self.opponents else 0.0
+        """Points the home team gets from the difficulty settings and from how hard teams practice."""
+        power = self.opponents.power(home) - self.opponents.power(away) if self.opponents else 0.0
+        return power + self.practice.get(home, 0.0) - self.practice.get(away, 0.0) if self.practice else power
 
     def play(self, home, away, neutral, kind, **meta):
         """Play and record a game. A result waiting in self.finished_games (a game the

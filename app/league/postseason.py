@@ -42,7 +42,7 @@ def page_postseason(c):
     if not season.postseason_games:  # season finished before games were kept by date
         st.caption("No day-by-day record for this postseason.")
         return
-    day_tab, conf_tab, ncaa_tab = st.tabs(["By day", "Conference tournaments", "NCAA Tournament"])
+    day_tab, conf_tab, ncaa_tab = st.tabs(["By day", "Conference tournaments", f"{c.league_name} Tournament"])
 
     def table(games, drop=()):
         st.dataframe(highlight_you(pd.DataFrame(postseason_rows(c, games)).drop(columns=list(drop))),
@@ -79,7 +79,7 @@ def page_postseason(c):
             st.subheader(f"National champion: {c.team_name(n['champion'])}")
         seed = n["seeds"].get(c.team_id)
         st.markdown(f"You are the **{seed['seed']} seed** in the {seed['region']}." if seed
-                    else "You missed the NCAA Tournament.")
+                    else f"You missed the {c.league_name} Tournament.")
         for tab, region in zip(st.tabs(season.ncaa_cfg["regions"] + ["Final Four"]),
                                season.ncaa_cfg["regions"] + ["Final Four"]):
             with tab:

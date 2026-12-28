@@ -23,17 +23,48 @@ def test_plan_limits(career):
     assert {r["id"] for r in career.season_recruit_rows(targets_only=True)} == set(ids[:2])
 
 
-def test_hours_raise_interest_and_sharpen_scouting(career):
+def test_hours_raise_interest_but_ratings_stay_hidden(career):
     rec = career.recruits
-    pid = next(p for p, w in rec.decision_week.items() if w is None)  # won't commit during the test
-    score, chance, error = rec.user_score(pid), rec.win_probability(pid), rec.scouting_report(pid)[2]
+    pid = next(p for p, w in rec.decision_week.items() if w is None and rec.considers_user(p))  # won't commit during the test
+    score, chance = rec.user_score(pid), rec.win_probability(pid)
     rec.set_plan({pid: 20})
     rec.advance_to(3)
     assert rec.invested[pid] == 60
     assert rec.user_score(pid) > score and rec.win_probability(pid) > chance
-    assert error > 0 and rec.scouting_report(pid)[2] == 0
-    ratings = rec.by_id[pid]["ratings"]
-    assert rec.scouting_report(pid)[0] == pytest.approx(sum(ratings.values()) / len(ratings), abs=0.1)
+    assert rec.scouting_report(pid) == (None, None)
+
+
+def test_scouting_points(career):
+    rec, scouts = career.recruits, career.scouts
+    assert rec.scouts is scouts
+    row = career.season_recruit_rows(limit=1)[0]
+    pid, player, before = row["id"], rec.by_id[row["id"]], scouts.points
+    assert row["ovr"] is None and row["potential"] is None
+    assert career.scout([pid]) == scouts.cost("ovr")
+    assert rec.scouting_report(pid) == (pytest.approx(sum(player["ratings"].values()) / 10, abs=0.06), None)
+    career.scout([pid], [pid])  # what is known is free
+    assert rec.scouting_report(pid)[1] == player["potential"]
+    assert scouts.points == before - scouts.cost("ovr") - scouts.cost("potential")
+    with pytest.raises(ValueError):
+        career.scout([r["id"] for r in rec.pool[:200]])
+    points = scouts.points
+    rec.advance_to(2)
+    assert scouts.points == points + 2 * scouts.weekly
+    career.ask_scouts()
+    assert scouts.points < points
+    weekly = rec.ic["scouting"]["weekly_points"]
+    assert weekly["power"] > weekly["high_major"] > weekly["mid_major"] > weekly["low_major"] > 0
+
+
+def test_only_schools_on_the_list_can_recruit_him(career):
+    rec = career.recruits
+    assert all(1 <= len(v) <= 20 for v in rec.lists.values())
+    cold = next(r["id"] for r in rec.pool if not rec.considers_user(r["id"]))
+    assert rec.interest(cold) == ("Not interested", None) and rec.win_probability(cold) == 0
+    with pytest.raises(ValueError):
+        career.set_recruiting_plan({cold: 5})
+    assert cold not in {r["id"] for r in career.season_recruit_rows()}
+    assert cold in {r["id"] for r in career.season_recruit_rows(considering_only=False)}
 
 
 def test_nobody_commits_to_you_without_an_offer(career):

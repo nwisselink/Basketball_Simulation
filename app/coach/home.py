@@ -49,7 +49,7 @@ def page_home(c):
         champ = c.season.ncaa["champion"]
         result = c.history[-1].get("user_ncaa") if c.history else None
         st.success(f"National champion: **{c.team_name(champ)}**. Your season: {s['record']}, "
-                   f"{ROUND_LABELS.get(result, 'missed the NCAA Tournament')}.")
+                   f"{ROUND_LABELS.get(result, f'missed the {c.league_name} Tournament')}.")
         won = [r for r in c.award_rows(mine=True) if r["id"]]
         if won:
             st.markdown("**Awards:** " + " · ".join(f"**{r['name']}**: {r['award']}" for r in won[:6])
@@ -60,8 +60,10 @@ def page_home(c):
                 st.warning(f"{len(open_deals)} returning players have less than they asked for in NIL money. "
                            "This is your last chance to make deals on the **NIL** page before they decide.")
         if st.button("Start the offseason", type="primary"):
-            run_action("Graduations, early entries, development and the transfer portal...", c.begin_offseason)
-            flash("Offseason started. Head to Recruiting to make offers.")
+            run_action("Graduations, the NBA Draft, development and the transfer portal...", c.begin_offseason)
+            gone = sum(p["team"] == c.team_id for p in c.drafts[-1]["picks"]) if c.phase == "recruiting" else 0
+            flash("Offseason started. " + (f"{gone} of your players {'was' if gone == 1 else 'were'} picked in the NBA Draft. " if gone else "")
+                  + "Head to Recruiting to make offers.")
             st.rerun()
     elif c.phase == "recruiting":
         st.info(f"Offseason. You have {c.open_spots} open scholarships. "
@@ -71,7 +73,7 @@ def page_home(c):
     if c.last_reports and c.last_reports["season"] == c.season.season and c.phase == "regular_season" \
             and s["rounds_played"] == 0:
         with st.expander("Signing day results", expanded=True):
-            show_signing(c.last_reports)
+            show_signing(c, c.last_reports)
 
     if c.media.columns:
         column = c.media.columns[-1]

@@ -4,6 +4,7 @@
     python scripts/run_season.py --seed 7              # reproducible
     python scripts/run_season.py --regenerate-rosters  # new players for all teams in the first season
     python scripts/run_season.py --seasons 5           # 2025-26 through 2029-30 with recruiting in between
+    python scripts/run_season.py --names real          # real school names instead of the made-up ones
     python scripts/run_season.py --start 2027-28 --seasons 3   # continue from a saved season
 
 Each season writes to data/cbb/seasons/<season>/: rosters/, schedule.json, results/.
@@ -20,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from basketball_sim.simulation.league.league import League  # noqa: E402
+from basketball_sim.simulation.league import names as league_names  # noqa: E402
 
 
 def print_season(season):
@@ -39,7 +41,7 @@ def print_season(season):
         print(f"  {conf_name[conf]:<13} {name[v['champion']]:<24} (reg. season: {name[v['regular_season_champion']]})")
 
     n = season.ncaa
-    print("\n=== NCAA Tournament ===")
+    print(f"\n=== {season.league_name} Tournament ===")
     for r, t in n["region_champions"].items():
         print(f"  {r:<8} champion: ({n['seeds'][t]['seed']}) {name[t]}")
     final = n["games"][-1]
@@ -67,6 +69,8 @@ def main():
     ap.add_argument("--regenerate-rosters", action="store_true")
     ap.add_argument("--engine", choices=("simple", "intermediate", "advanced"),
                     help="game engine (default: \"model\" in sim_settings.json, normally simple)")
+    ap.add_argument("--names", default=league_names.DEFAULT, choices=list(league_names.packs()),
+                    help="what the schools and conferences are called: a file in data/cbb/league_names")
     ap.add_argument("--quiet", action="store_true", help="less progress output")
     args = ap.parse_args()
 
@@ -86,7 +90,8 @@ def main():
                   + ", ".join(names[t] for t in entry["next_recruiting_top5"]))
 
     league = League(args.start, seed=args.seed, regenerate_rosters=args.regenerate_rosters, log=log,
-                    engine={"intermediate": "mid_all", "advanced": "all"}.get(args.engine, args.engine))
+                    engine={"intermediate": "mid_all", "advanced": "all"}.get(args.engine, args.engine),
+                    names=league_names.load(args.names))
     history = league.run(args.seasons, on_season=on_season)
 
     if args.seasons > 1:

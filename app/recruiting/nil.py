@@ -2,7 +2,7 @@
 import pandas as pd
 import streamlit as st
 
-from app.common import DOLLARS, flash, run_action, show_flash
+from app.common import DOLLARS, flash, run_action, show_columns, show_flash
 from basketball_sim.simulation.recruiting.nil import money
 
 
@@ -35,7 +35,7 @@ def page_nil(c):
                       "Switch NIL to manual in **Settings** to make them yourself."))
         rows = c.retention_rows()
         if rows:
-            df = pd.DataFrame(rows)
+            df = show_columns(c, pd.DataFrame(rows))
             edited = st.data_editor(
                 df, hide_index=True, width="stretch", height=38 + 35 * len(df),
                 key=f"keep_{hash((c.season.season, c.games_played(), manual, tuple(df['id']), tuple(df['deal'])))}",
@@ -59,5 +59,5 @@ def page_nil(c):
     paid = [r for r in c.roster_rows() if r.get("nil")]
     if paid:
         st.subheader("This season's payroll")
-        st.dataframe(pd.DataFrame(paid)[["name", "class", "position", "ovr", "nil"]].sort_values("nil", ascending=False),
+        st.dataframe(show_columns(c, pd.DataFrame(paid), ["name", "class", "position", "ovr", "nil"]).sort_values("nil", ascending=False),
                      hide_index=True, width="stretch", column_config={"nil": DOLLARS})

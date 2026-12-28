@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 
 from app.coach.gameplan import DEFENSE_NOTES
-from app.common import flash, run_action, show_flash
+from app.common import flash, hides_ratings, run_action, show_columns, show_flash
 from basketball_sim.engine.schemes import COVERAGES, OFFENSES, SWITCHING
 from basketball_sim.simulation.career import RATING_KEYS
 
@@ -17,8 +17,8 @@ def page_roster(c):
     st.subheader("Rotation")
     st.caption("Set minutes (they are scaled to 200 per game) and tick up to 5 starters. "
                "Players with 0 minutes only play if others foul out or tire.")
-    editor_df = df[["id", "jersey", "name", "position", "class", "ovr", "potential", "minutes_target", "starter",
-                    "GP", "MPG", "PPG", "RPG", "APG"]].rename(columns={"minutes_target": "minutes"})
+    editor_df = show_columns(c, df, ["id", "jersey", "name", "position", "class", "ovr", "potential", "minutes_target", "starter",
+                    "GP", "MPG", "PPG", "RPG", "APG"]).rename(columns={"minutes_target": "minutes"})
     edited = st.data_editor(
         editor_df, hide_index=True, width="stretch", key=f"rotation_{c.season.season}",
         disabled=[col for col in editor_df.columns if col not in ("minutes", "starter")],
@@ -61,8 +61,8 @@ def page_roster(c):
     else:
         scheme_controls(c)
 
-    st.subheader("Ratings")
-    st.dataframe(df[["jersey", "name", "position", "class", "ovr", "potential", "stars", "transfer_from", "honors"] + RATING_KEYS],
+    st.subheader("Players" if hides_ratings(c) else "Ratings")
+    st.dataframe(show_columns(c, df, ["jersey", "name", "position", "class", "ovr", "potential", "stars", "transfer_from", "honors"] + RATING_KEYS),
                  hide_index=True, width="stretch")
 
 

@@ -113,10 +113,31 @@ ATTENTION = {
 }
 MAX_DOUBLES = 2
 PLAYER_COVERAGES = ["Team rule"] + ["Switch"] + list(COVERAGES)
+# Assigning a defender: what every point he stops better (or worse) than the man who would have had
+# him by size does to the scorer. usage: how much less often he gets to finish. open: feet of space.
+# inch: points of stopping lost per inch the scorer is taller, beyond `reach`. most: the cap.
+# threat: rating points above his lineup's average scorer that double the feet of space, because the
+# matchup on a star decides more than the one on his fifth option (nothing at as many below).
+ASSIGNED = {"usage": .03, "open": .09, "inch": 3.0, "reach": 3.0, "most": 20.0, "threat": 5.0}
 ATTACK = {"usage": 2.2, "screens": 3.0, "edge": -.03}  # going at one defender: everybody sees it coming
 
 CHOICES = {"play": OFFENSES, "defense": list(DEFENSES), "switching": list(SWITCHING), "coverage": list(COVERAGES)}
 DEFAULT_SCHEME = {"play": "Balanced", "defense": "Man", "switching": "Like size", "coverage": "Drop"}
+
+
+def scoring(p):
+    return (p.ratings["shooting"] + p.ratings["finishing"]) / 2
+
+
+def stopping(p):
+    """How good a defender he is, against anyone."""
+    return .6 * p.ratings["perimeter_defense"] + .4 * p.ratings["interior_defense"]
+
+
+def holds(defender, scorer):
+    """How good he is on this scorer: a taller man shoots over him."""
+    short = scorer.measurables["height"] - defender.measurables["height"] - ASSIGNED["reach"]
+    return stopping(defender) - ASSIGNED["inch"] * max(0.0, short)
 
 
 def check_scheme(scheme):
